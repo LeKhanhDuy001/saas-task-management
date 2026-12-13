@@ -16,17 +16,17 @@ if (!connectionString) {
 
 const url = new URL(connectionString);
 
-// Chỉ cho phép seed vào Neon Development
+// Permit only the approved Neon development database or the isolated local Compose database.
 const developmentHost =
   'ep-nameless-bonus-bimb37cf.c-5.ap-southeast-1.aws.neon.tech';
+const localDevelopmentTarget =
+  ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) &&
+  url.pathname === '/saas_task';
+const neonDevelopmentTarget =
+  url.hostname === developmentHost && url.pathname === '/neondb';
 
-if (
-  url.hostname !== developmentHost ||
-  url.pathname !== '/neondb'
-) {
-  throw new Error(
-    'Sai Database! Chỉ được seed vào Neon Development.',
-  );
+if (!localDevelopmentTarget && !neonDevelopmentTarget) {
+  throw new Error('Seed is restricted to the approved local or Neon development database.');
 }
 
 // ==================================================
@@ -104,6 +104,7 @@ async function main() {
   console.log('Database:', url.pathname.slice(1));
   console.log('Host:', url.hostname);
 
+  // BR13: role definitions are workspace-scoped records used by membership checks.
   // Transaction đảm bảo toàn bộ dữ liệu
   // được tạo thành công hoặc rollback khi lỗi.
   await prisma.$transaction(async (tx) => {
