@@ -19,12 +19,24 @@
 |---|---|---|---|
 | POST | `/auth/register` | Guest | `{ email, password, fullName }` → `{ id, email, isVerified }` |
 | POST | `/auth/login` | Guest | `{ email, password }` → `{ accessToken, refreshToken, user }` |
-| POST | `/auth/refresh` | User | `{ refreshToken }` → `{ accessToken, refreshToken }` |
+| POST | `/auth/refresh` | Guest | `{ token }` (refresh JWT) → `{ accessToken, refreshToken }` |
+| POST | `/auth/logout` | User | `{ token }` (refresh JWT) → `{ loggedOut: true }` |
+| POST | `/auth/verify-email` | Guest | `{ token }` → `{ verified: true }` |
+| POST | `/auth/forgot-password` | Guest | `{ email }` → `{ accepted: true }` |
+| POST | `/auth/reset-password` | Guest | `{ token, password }` → `{ reset: true }` |
 | GET | `/users/me` | User | → `{ id, email, fullName, isVerified }` |
+| PATCH | `/users/me` | User | `{ fullName?, avatarUrl? }` → updated profile |
 | GET | `/workspaces` | User | → `Workspace[]` |
-| POST | `/workspaces` | User | `{ name, slug }` → `Workspace` (người tạo là Owner) |
+| POST | `/workspaces` | Verified User | `{ name, slug? }` → `Workspace` (người tạo là Owner; cấp plan Free) |
+| PATCH | `/workspaces/:workspaceId` | Owner/Admin | `{ name?, slug? }` → updated Workspace |
+| DELETE | `/workspaces/:workspaceId` | Owner | `{ confirmation: slug }` → `{ deleted: true }`; bị từ chối nếu có hóa đơn/gói trả phí |
 | GET | `/workspaces/:workspaceId/members` | Member+ | → `Member[]` |
 | POST | `/workspaces/:workspaceId/invitations` | Admin+ | `{ email, role }` → `{ id, status }` |
+| POST | `/invitations/accept` | Verified User | `{ token }` → `{ accepted: true, workspaceId }` |
+| PATCH | `/workspaces/:workspaceId/members/:userId/role` | Owner/Admin | `{ role }` → updated member |
+| DELETE | `/workspaces/:workspaceId/members/:userId` | Owner/Admin | → `{ removed: true }` |
+| POST | `/workspaces/:workspaceId/leave` | Member+ | → `{ left: true }`; Owner phải chuyển quyền trước |
+| POST | `/workspaces/:workspaceId/transfer-ownership` | Owner | `{ userId }` → `{ ownerId }` |
 | GET | `/workspaces/:workspaceId/boards` | Member+ | → `{ items: Board[], page, pageSize, total }` |
 | POST | `/workspaces/:workspaceId/boards` | Admin+ | `{ name, description? }` → `Board` |
 | GET | `/workspaces/:workspaceId/boards/:boardId/lists` | Member+ | → `List[]` |
@@ -41,6 +53,14 @@
 | POST | `/workspaces/:workspaceId/cards/:cardId/attachments/presign` | Member+ | `{ fileName, contentType, fileSize }` → `{ uploadUrl, storageKey }` |
 
 **Không được dùng trực tiếp `userId` trong request làm căn cứ cấp quyền.** Backend lấy userId từ JWT/session đã xác minh.
+
+### Triển khai TV1
+
+- Email được trim/lowercase trước khi lưu; mật khẩu dùng bcrypt. Verification, reset và refresh token chỉ lưu SHA-256 hash, có hạn dùng và được tiêu thụ/luân phiên một lần.
+- `workspace_invitations` lưu hash token; người nhận phải đăng nhập bằng tài khoản đã xác thực có email khớp. Khi chấp nhận, transaction khóa hàng Workspace trước khi kiểm tra `plans.max_members` và thêm thành viên.
+- Local dùng adapter email ghi link giả lập vào log NestJS. Không dùng adapter này trên production; tích hợp SES trước khi triển khai thật.
+- `DELETE Workspace` yêu cầu xác nhận chính xác slug. Workspace có gói trả phí hoặc hóa đơn được giữ lại và không thể xóa bằng endpoint TV1.
+- Các endpoint mutation xác thực quyền phía backend. Access token là bearer JWT ngắn hạn; refresh token được thu hồi khi logout/reset mật khẩu.
 
 ## Ví dụ request/response
 
