@@ -1,0 +1,68 @@
+﻿.task-board {
+  box-sizing: border-box;
+  width: 100%;
+  text-align: left;
+  padding: clamp(1rem, 4vw, 3rem);
+}
+
+.task-board h1 {
+  font-size: clamp(2rem, 5vw, 3.5rem);
+  margin: 0 0 .75rem;
+}
+
+.task-toolbar, .task-toolbar form {
+  display: flex;
+  gap: .75rem;
+  flex-wrap: wrap;
+  align-items: end;
+}
+
+.task-toolbar {
+  margin: 1.25rem 0;
+}
+
+.task-board label {
+  display: block;
+}
+
+.task-board input:not([type=checkbox]), .task-board select, .task-board textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.task-board input, .task-board select, .task-board textarea, .task-board button {
+  font: inherit;
+  border: 1px solid var(--border);
+  border-radius: .35rem;
+  padding: .35rem .55rem;
+}
+
+.task-board button, .task-board summary {
+  cursor: pointer;
+}
+
+.task-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+}
+
+.task-list {
+  background: var(--accent-bg);
+  padding: 1rem;
+  border-radius: .6rem;
+}
+
+.task-list details {
+  background: var(--bg);
+  padding: .6rem;
+  border-radius: .4rem;
+  margin-bottom: .65rem;
+}
+
+.task-card-form {
+  display: grid;
+  gap: .5rem;
+  margin-top: .65rem;
+}
