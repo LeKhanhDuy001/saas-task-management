@@ -21,6 +21,43 @@
   <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
   [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
 
+## TV1 — Authentication and Workspace API
+
+The TV1 slice implements register/verify/login/refresh/logout/password reset, `/users/me`, and tenant-scoped Workspace/membership/invitation endpoints. API requests use `/api/v1`; the SPA proxy points to this local server at `http://localhost:3000`.
+
+### Local development
+
+1. Start the repository's local PostgreSQL service: `docker compose up -d postgres`.
+2. Use the local-only values in `.env.example`. Do not replace an existing `.env` without checking that it does not point to a shared database.
+3. Generate the client and apply migrations only to the local Compose database:
+
+   ```sh
+   cd src/backend
+   DATABASE_URL='postgresql://taskapp:taskapp_local_only@localhost:5432/saas_task' \
+   DIRECT_URL='postgresql://taskapp:taskapp_local_only@localhost:5432/saas_task' \
+   npx prisma migrate deploy
+   DIRECT_URL='postgresql://taskapp:taskapp_local_only@localhost:5432/saas_task' \
+   npx prisma db seed
+   npx prisma generate
+   ```
+
+4. Set `NODE_ENV=development`, `DATABASE_URL`, `JWT_ACCESS_SECRET`, and `JWT_REFRESH_SECRET` to local development values of at least 32 characters, then run `npm run start:dev`.
+5. In `src/frontend`, run `npm ci` and `npm run dev`. The Vite `/api` proxy forwards to NestJS. To demonstrate without the backend, set `VITE_AUTH_API_MODE=mock`; mock storage is browser-local and must not be used as authentication.
+
+Local development prints verification, reset, and invitation links to the NestJS console when no email provider is configured. To send real email through Gmail, set `GMAIL_USER` to the Gmail address and `GMAIL_APP_PASSWORD` to a Google App Password. The account must have 2-Step Verification enabled. Do not use the normal Gmail password.
+
+Amazon SES remains available as an alternative: set `SES_FROM_EMAIL`, `AWS_REGION`, and AWS credentials/IAM. Production refuses to start without Gmail SMTP or SES configuration.
+
+Password-reset emails contain a button that opens `/reset-password?token=...`. The frontend pre-fills the token and lets the user choose and confirm a new password. The token expires after one hour and is consumed once.
+
+### Contracts and AWS handoff
+
+- TV1 OpenAPI: [docs/contracts/tv1-openapi.yaml](../../docs/contracts/tv1-openapi.yaml)
+- Shared API contract: [docs/contracts/API_CONTRACT_V1.md](../../docs/contracts/API_CONTRACT_V1.md)
+- VPC, security-group, Public ALB, Nginx/EC2 Frontend, and SES design: [docs/cloud/tv1/README.md](../../docs/cloud/tv1/README.md)
+
+No AWS resource is provisioned by this code.
+
 ## Description
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
