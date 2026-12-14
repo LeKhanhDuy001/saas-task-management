@@ -1,72 +1,105 @@
-﻿import { useState } from 'react'
-import type { FormEvent } from 'react'
-import { MockAttachments } from '../attachments/MockAttachments'
-import type { LocalAttachment } from '../attachments/MockAttachments'
-import { CardCollaboration } from '../cards/CardCollaboration'
-import type { Collaboration } from '../cards/CardCollaboration'
-import { CardForm } from '../cards/CardForm'
-import type { TaskCard } from '../cards/CardForm'
+import { useRef, useState } from 'react'
+import { TaskEditor } from '../cards/TaskEditor'
+import type { TaskDetails } from '../cards/TaskEditor'
+import { ProjectSettings } from './ProjectSettings'
+import { TaskDialog } from './TaskDialog'
+import { TaskFilters } from './TaskFilters'
+import type { Filters } from './TaskFilters'
+import { TaskIcon } from './TaskIcon'
+import { TaskSidebar } from './TaskSidebar'
+import { TaskColumns, TaskTable } from './TaskViews'
+import type { DropPosition } from './TaskViews'
+import {
+  initialBoards,
+  initialCards,
+  initialLists,
+  isOverdue,
+  makeLists,
+  workspaces,
+} from './task-data'
+import type { Board, TaskDraft } from './task-data'
 import './task-board.css'
 
-const workspaces = [
-  { id: 'alpha', name: 'Workspace Alpha', canManage: true },
-  { id: 'beta', name: 'Workspace Beta', canManage: false },
-]
+const emptyFilters: Filters = { search: '', listId: '', assignee: '', overdue: false }
 
-type Board = { id: string; workspaceId: string; name: string; archived: boolean }
-type List = { id: string; boardId: string; name: string }
+type Dialog = 'projects' | 'new' | { cardId: string }
 
 export function TaskBoard() {
   const [workspaceId, setWorkspaceId] = useState('alpha')
-  const [boards, setBoards] = useState<Board[]>([
-    { id: 'cloud', workspaceId: 'alpha', name: 'Dự án Cloud', archived: false },
-    { id: 'marketing', workspaceId: 'beta', name: 'Marketing Beta', archived: false },
-  ])
-  const [lists, setLists] = useState<List[]>([
-    { id: 'todo', boardId: 'cloud', name: 'Cần làm' },
-    { id: 'doing', boardId: 'cloud', name: 'Đang làm' },
-    { id: 'beta-todo', boardId: 'marketing', name: 'Cần làm' },
-  ])
-  const [cards, setCards] = useState<TaskCard[]>([
-    { id: 'vpc', listId: 'todo', title: 'Thiết kế VPC', description: '2 AZ', dueDate: '', completed: false },
-  ])
-  const [attachments, setAttachments] = useState<Record<string, LocalAttachment[]>>({})
-  const [collaboration, setCollaboration] = useState<Record<string, Collaboration>>({})
+  const [boards, setBoards] = useState(initialBoards)
+  const [lists, setLists] = useState(initialLists)
+  const [cards, setCards] = useState(initialCards)
+  const [details, setDetails] = useState<Record<string, TaskDetails>>({})
   const [selectedBoardId, setSelectedBoardId] = useState('')
-  const workspace = workspaces.find((item) => item.id === workspaceId)
-  const availableBoards = boards.filter((board) => board.workspaceId === workspaceId && !board.archived)
-  const board = availableBoards.find((item) => item.id === selectedBoardId) ?? availableBoards[0]
+  const [filters, setFilters] = useState(emptyFilters)
+  const [view, setView] = useState<'board' | 'list'>('board')
+  const [dialog, setDialog] = useState<Dialog | null>(null)
+  const nextCardNumber = useRef(Math.max(...initialCards.map((card) => card.number)) + 1)
+
+  const workspace = workspaces.find((item) => item.id === workspaceId) ?? workspaces[0]
+  const workspaceBoards = boards.filter((board) => board.workspaceId === workspace.id)
+  const activeBoard = workspaceBoards.find((board) => !board.archived)
+  const archivedBoard = workspaceBoards.find((board) => board.archived)
+  const board = workspaceBoards.find((item) => item.id === selectedBoardId)
+    ?? activeBoard
+    ?? archivedBoard
   const boardLists = lists.filter((list) => list.boardId === board?.id)
+  const editable = Boolean(board && !board.archived)
+  const visibleLists = boardLists.filter((list) => !filters.listId || list.id === filters.listId)
+  const search = filters.search.trim().toLocaleLowerCase('vi')
+  const visibleCards = cards.filter((card) => {
+    const list = visibleLists.find((item) => item.id === card.listId)
+    if (!list) return false
+    const content = `${card.title} ${card.description}`.toLocaleLowerCase('vi')
+    const assignee = card.assignee || 'unassigned'
+    return content.includes(search)
+      && (!filters.assignee || filters.assignee === assignee)
+      && (!filters.overdue || (list.status !== 'done' && isOverdue(card.dueDate)))
+  })
+  const openedCard = typeof dialog === 'object' && dialog !== null
+    ? cards.find((card) => card.id === dialog.cardId)
+    : undefined
 
-  function addBoard(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const name = String(new FormData(event.currentTarget).get('name') ?? '').trim()
-    if (!workspace?.canManage || !name) return
-    const id = crypto.randomUUID()
-    setBoards([...boards, { id, workspaceId, name, archived: false }])
+  function selectBoard(id: string) {
     setSelectedBoardId(id)
-    event.currentTarget.reset()
+    setFilters(emptyFilters)
   }
 
-  function addList(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const name = String(new FormData(event.currentTarget).get('name') ?? '').trim()
-    if (!workspace?.canManage || !board || !name) return
-    setLists([...lists, { id: crypto.randomUUID(), boardId: board.id, name }])
-    event.currentTarget.reset()
+  function addBoard(name: string) {
+    if (!workspace.canManage) return
+    const id = crypto.randomUUID()
+    const newBoard = { id, workspaceId: workspace.id, name, archived: false }
+    setBoards((current) => [...current, newBoard])
+    setLists((current) => [...current, ...makeLists(id)])
+    selectBoard(id)
+    setDialog(null)
   }
 
-  function rename(event: FormEvent<HTMLFormElement>, update: (name: string) => void) {
-    event.preventDefault()
-    const name = String(new FormData(event.currentTarget).get('name') ?? '').trim()
-    if (workspace?.canManage && name) update(name)
+  function updateBoard(updated: Board) {
+    if (!workspace.canManage || updated.id !== board?.id) return
+    setBoards((current) => current.map((item) => item.id === updated.id ? updated : item))
+    setSelectedBoardId(updated.id)
+    if (updated.archived !== board.archived) setDialog(null)
   }
 
-  function moveList(listId: string, direction: -1 | 1) {
-    const index = boardLists.findIndex((list) => list.id === listId)
-    const neighbor = boardLists[index + direction]
-    if (!workspace?.canManage || index < 0 || !neighbor) return
-    const list = boardLists[index]
+  function addList(name: string) {
+    if (!board || !editable || !workspace.canManage) return
+    const list = { id: crypto.randomUUID(), boardId: board.id, name, status: 'todo' } as const
+    setLists((current) => [...current, list])
+  }
+
+  function renameList(id: string, name: string) {
+    if (!editable || !workspace.canManage) return
+    setLists((current) => current.map((item) => item.id === id ? { ...item, name } : item))
+  }
+
+  function moveList(id: string, direction: -1 | 1) {
+    if (!editable || !workspace.canManage) return
+    const listIndex = boardLists.findIndex((list) => list.id === id)
+    const list = boardLists[listIndex]
+    const neighbor = boardLists[listIndex + direction]
+    if (!list || !neighbor) return
+
     setLists((current) => current.map((item) => {
       if (item.id === list.id) return neighbor
       if (item.id === neighbor.id) return list
@@ -74,102 +107,181 @@ export function TaskBoard() {
     }))
   }
 
-  function saveCard(card: TaskCard) {
-    if (!boardLists.some((list) => list.id === card.listId)) return
-    setCards((current) => current.some((item) => item.id === card.id)
+  function saveCard(draft: TaskDraft) {
+    if (!editable || !boardLists.some((list) => list.id === draft.listId)) return
+    const number = openedCard?.number ?? nextCardNumber.current++
+    const card = { ...draft, number }
+    setCards((current) => openedCard
       ? current.map((item) => item.id === card.id ? card : item)
       : [...current, card])
+    setDialog(null)
+  }
+
+  function moveCard(id: string, listId: string, position?: DropPosition) {
+    if (!editable || position?.cardId === id) return
+    if (!boardLists.some((list) => list.id === listId)) return
+
+    setCards((current) => {
+      const card = current.find((item) => item.id === id)
+      if (!card || !boardLists.some((list) => list.id === card.listId)) return current
+
+      const remaining = current.filter((item) => item.id !== id)
+      const targetIndex = remaining.findIndex((item) =>
+        item.id === position?.cardId && item.listId === listId,
+      )
+      const index = targetIndex < 0
+        ? remaining.length
+        : targetIndex + (position?.after ? 1 : 0)
+      remaining.splice(index, 0, { ...card, listId })
+      return remaining
+    })
+  }
+
+  function deleteCard(id: string) {
+    if (!editable || !window.confirm('Xóa công việc này?')) return
+    setCards((current) => current.filter((item) => item.id !== id))
+    setDetails((current) => {
+      const remaining = { ...current }
+      delete remaining[id]
+      return remaining
+    })
+    setDialog(null)
+  }
+
+  function updateDetails(id: string, update: TaskDetails) {
+    if (!editable) return
+    setDetails((current) => ({
+      ...current,
+      [id]: { ...current[id], ...update },
+    }))
+  }
+
+  function openCard(cardId: string) {
+    setDialog({ cardId })
+  }
+
+  function closeDialog() {
+    setDialog(null)
   }
 
   return (
-    <main className="task-board">
-      <header>
-        <h1>Quản lý công việc</h1>
-        <p>Bản xem trước dùng dữ liệu mẫu. Thay đổi được lưu trong phiên hiện tại.</p>
-      </header>
-      <div className="task-toolbar">
-        <label>Workspace
-          <select value={workspaceId} onChange={(event) => {
-            setWorkspaceId(event.target.value)
-            setSelectedBoardId('')
-          }}>
-            {workspaces.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        </label>
-        <label>Board
-          <select value={board?.id ?? ''} onChange={(event) => setSelectedBoardId(event.target.value)}>
-            {!board && <option value="">Chưa có Board</option>}
-            {availableBoards.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        </label>
-        {board && workspace?.canManage && (
-          <button onClick={() => setBoards(boards.map((item) => item.id === board.id ? { ...item, archived: true } : item))}>
-            Lưu trữ Board
-          </button>
+    <div className="task-layout">
+      <TaskSidebar
+        workspaceId={workspace.id}
+        archived={Boolean(board?.archived)}
+        archiveAvailable={Boolean(archivedBoard)}
+        overdue={filters.overdue}
+        onWorkspaceChange={(id) => {
+          setWorkspaceId(id)
+          selectBoard('')
+        }}
+        onShowTasks={() => {
+          selectBoard(board?.archived ? (activeBoard?.id ?? '') : (board?.id ?? ''))
+          setView('board')
+        }}
+        onShowProjects={() => setDialog('projects')}
+        onShowOverdue={() => setFilters({ ...emptyFilters, overdue: true })}
+        onShowArchive={() => archivedBoard && selectBoard(archivedBoard.id)}
+      />
+
+      <main className="task-board">
+        <header className="task-top">
+          <div>
+            <h1>Công việc</h1>
+            <p>Kéo thả thẻ giữa các cột để đổi trạng thái và thứ tự.</p>
+          </div>
+          <div className="task-top-actions">
+            <div className="task-view-switch" role="group" aria-label="Chế độ xem">
+              <button
+                type="button"
+                aria-pressed={view === 'board'}
+                onClick={() => setView('board')}
+              >
+                <TaskIcon name="board" />
+                Bảng
+              </button>
+              <button
+                type="button"
+                aria-pressed={view === 'list'}
+                onClick={() => setView('list')}
+              >
+                <TaskIcon name="list" />
+                Danh sách
+              </button>
+            </div>
+            <button
+              type="button"
+              className="task-button task-button-primary"
+              disabled={!editable || !boardLists.length}
+              onClick={() => setDialog('new')}
+            >
+              <TaskIcon name="plus" />
+              Tạo công việc
+            </button>
+          </div>
+        </header>
+
+        <TaskFilters
+          boards={workspaceBoards}
+          boardId={board?.id ?? ''}
+          lists={boardLists}
+          people={workspace.people}
+          filters={filters}
+          onBoardChange={selectBoard}
+          onChange={setFilters}
+        />
+
+        {board?.archived && (
+          <p className="task-archive-notice" role="status">
+            Dự án đã lưu trữ. Bạn có thể xem công việc và tải tệp đính kèm.
+          </p>
         )}
-      </div>
-      {workspace?.canManage && (
-        <div className="task-toolbar">
-          <form onSubmit={addBoard}>
-            <label>Tên Board mới <input name="name" required /></label>
-            <button>Tạo Board</button>
-          </form>
-          {board && <form key={board.id} onSubmit={(event) => rename(event, (name) => {
-            setBoards((current) => current.map((item) => item.id === board.id ? { ...item, name } : item))
-          })}>
-            <label>Tên Board hiện tại <input name="name" defaultValue={board.name} required /></label>
-            <button>Đổi tên Board</button>
-          </form>}
-          {board && <form onSubmit={addList}>
-            <label>Tên List mới <input name="name" required /></label>
-            <button>Tạo List</button>
-          </form>}
-        </div>
+
+        {boardLists.length === 0 ? (
+          <p className="task-empty">{board ? 'Dự án chưa có cột.' : 'Chưa có dự án.'}</p>
+        ) : view === 'board' ? (
+          <TaskColumns
+            key={board?.id}
+            lists={visibleLists}
+            cards={visibleCards}
+            editable={editable}
+            onOpen={openCard}
+            onMove={moveCard}
+          />
+        ) : (
+          <TaskTable lists={visibleLists} cards={visibleCards} onOpen={openCard} />
+        )}
+      </main>
+
+      {dialog === 'projects' && (
+        <TaskDialog title="Quản lý dự án" onClose={closeDialog}>
+          <ProjectSettings
+            board={board}
+            lists={boardLists}
+            canManage={workspace.canManage}
+            onAddBoard={addBoard}
+            onUpdateBoard={updateBoard}
+            onAddList={addList}
+            onRenameList={renameList}
+            onMoveList={moveList}
+          />
+        </TaskDialog>
       )}
-      {!boardLists.length && <p>{board ? 'Board chưa có List.' : 'Workspace chưa có Board đang hoạt động.'}</p>}
-      <div className="task-lists" key={board?.id}>
-        {boardLists.map((list, index) => (
-          <section key={list.id} className="task-list">
-            <h2>{list.name}</h2>
-            {workspace?.canManage && <form className="task-card-form" onSubmit={(event) => rename(event, (name) => {
-              setLists((current) => current.map((item) => item.id === list.id ? { ...item, name } : item))
-            })}>
-              <label>Tên List <input name="name" defaultValue={list.name} required /></label>
-              <button>Đổi tên List</button>
-              <button type="button" disabled={index === 0} onClick={() => moveList(list.id, -1)}>Chuyển List sang trước</button>
-              <button type="button" disabled={index === boardLists.length - 1} onClick={() => moveList(list.id, 1)}>Chuyển List sang sau</button>
-            </form>}
-            {cards.filter((card) => card.listId === list.id).map((card) => (
-              <details key={card.id}>
-                <summary>{card.completed ? '✓ ' : ''}{card.title}</summary>
-                <CardForm card={card} lists={boardLists} onSave={saveCard} />
-                <MockAttachments files={attachments[card.id] ?? []} onChange={(files) => {
-                  setAttachments((current) => ({ ...current, [card.id]: files }))
-                }} />
-                <CardCollaboration value={collaboration[card.id]} onChange={(value) => {
-                  setCollaboration((current) => ({ ...current, [card.id]: value }))
-                }} />
-                <button type="button" onClick={() => {
-                  if (window.confirm('Xóa Card này?')) {
-                    setCards((current) => current.filter((item) => item.id !== card.id))
-                    setAttachments((current) => {
-                      const remaining = { ...current }
-                      delete remaining[card.id]
-                      return remaining
-                    })
-                    setCollaboration((current) => {
-                      const remaining = { ...current }
-                      delete remaining[card.id]
-                      return remaining
-                    })
-                  }
-                }}>Xóa Card</button>
-              </details>
-            ))}
-            <CardForm listId={list.id} onSave={saveCard} />
-          </section>
-        ))}
-      </div>
-    </main>
+
+      {(dialog === 'new' || openedCard) && (
+        <TaskEditor
+          card={openedCard}
+          lists={boardLists}
+          preferredListId={filters.listId}
+          people={workspace.people}
+          editable={editable}
+          details={openedCard ? details[openedCard.id] : undefined}
+          onSave={saveCard}
+          onClose={closeDialog}
+          onDelete={deleteCard}
+          onUpdateDetails={updateDetails}
+        />
+      )}
+    </div>
   )
 }
