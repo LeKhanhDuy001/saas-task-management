@@ -1,0 +1,404 @@
+openapi: 3.1.0
+info:
+  title: SaaS Task Management — TV1 Auth and Workspace API
+  version: 1.0.0
+  description: |
+    OpenAPI contract for authentication, profile, tenant membership, and
+    workspace invitations. `userId` is always derived from the verified JWT.
+servers:
+  - url: /api/v1
+security:
+  - bearerAuth: []
+paths:
+  /auth/register:
+    post:
+      security: []
+      summary: Register an account and send an email verification link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password, fullName]
+              properties:
+                email: { type: string, format: email, maxLength: 255 }
+                password: { type: string, minLength: 8, maxLength: 128 }
+                fullName: { type: string, minLength: 1, maxLength: 255 }
+      responses:
+        "201":
+          description: Account created in the unverified state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, email, isVerified]
+                properties:
+                  id: { type: string, format: uuid }
+                  email: { type: string, format: email }
+                  isVerified: { type: boolean, const: false }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /auth/login:
+    post:
+      security: []
+      summary: Sign in with a verified account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Rotating access and refresh JWTs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accessToken, refreshToken, user]
+                properties:
+                  accessToken: { type: string }
+                  refreshToken: { type: string }
+                  user: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/refresh:
+    post:
+      security: []
+      summary: Rotate a refresh JWT once
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+      responses:
+        "200":
+          description: New access and refresh JWTs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accessToken, refreshToken]
+                properties:
+                  accessToken: { type: string }
+                  refreshToken: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/logout:
+    post:
+      summary: Revoke the current refresh session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+      responses:
+        "200":
+          description: Session revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  loggedOut: { type: boolean, const: true }
+  /auth/verify-email:
+    post:
+      security: []
+      summary: Verify an email with its single-use token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+      responses:
+        "200": { description: Email verified }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/forgot-password:
+    post:
+      security: []
+      summary: Request a password-reset link without revealing account existence
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        "200": { description: Request accepted }
+  /auth/reset-password:
+    post:
+      security: []
+      summary: Change a password using a single-use reset token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string, minLength: 32 }
+                password: { type: string, minLength: 8, maxLength: 128 }
+      responses:
+        "200": { description: Password updated and refresh sessions revoked }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /users/me:
+    get:
+      summary: Get the authenticated user's profile
+      responses:
+        "200":
+          description: User profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+    patch:
+      summary: Update only the authenticated user's profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                fullName: { type: string, minLength: 1, maxLength: 255 }
+                avatarUrl: { type: string, format: uri, maxLength: 2048, nullable: true }
+      responses:
+        "200": { description: Updated profile }
+  /workspaces:
+    get:
+      summary: List workspaces the authenticated user belongs to
+      responses:
+        "200":
+          description: Tenant-scoped workspaces
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Workspace" }
+    post:
+      summary: Create a workspace; creator becomes Owner and receives Free plan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 255 }
+                slug: { type: string, minLength: 2, maxLength: 160 }
+      responses:
+        "201": { description: Workspace created }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /workspaces/{workspaceId}:
+    parameters:
+      - $ref: "#/components/parameters/workspaceId"
+    patch:
+      summary: Update a workspace (Owner/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1, maxLength: 255 }
+                slug: { type: string, minLength: 2, maxLength: 160 }
+      responses:
+        "200": { description: Workspace updated }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    delete:
+      summary: Permanently delete a workspace after Owner confirmation
+      description: Requires exact slug confirmation; refuses paid plans or invoice history.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirmation]
+              properties:
+                confirmation: { type: string }
+      responses:
+        "200": { description: Workspace deleted }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /workspaces/{workspaceId}/members:
+    parameters:
+      - $ref: "#/components/parameters/workspaceId"
+    get:
+      summary: List members of a tenant (members only)
+      responses:
+        "200":
+          description: Workspace members and scoped roles
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Member" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /workspaces/{workspaceId}/invitations:
+    parameters:
+      - $ref: "#/components/parameters/workspaceId"
+    post:
+      summary: Invite a user by email (Owner/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email: { type: string, format: email }
+                role: { type: string, enum: [ADMIN, MEMBER] }
+      responses:
+        "201": { description: Invitation created and emailed }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /invitations/accept:
+    post:
+      summary: Accept a valid invite matching the verified account email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenRequest"
+      responses:
+        "201": { description: Membership created after entitlement check }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /workspaces/{workspaceId}/members/{userId}/role:
+    parameters:
+      - $ref: "#/components/parameters/workspaceId"
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      summary: Change a member's scoped role (Owner/Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [ADMIN, MEMBER] }
+      responses:
+        "200": { description: Role updated }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /workspaces/{workspaceId}/members/{userId}:
+    parameters:
+      - $ref: "#/components/parameters/workspaceId"
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      summary: Remove a member without allowing Owner removal
+      responses:
+        "200": { description: Member removed }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /workspaces/{workspaceId}/leave:
+    parameters:
+      - $ref: "#/components/parameters/workspaceId"
+    post:
+      summary: Leave a workspace when the caller is not its Owner
+      responses:
+        "200": { description: Membership removed }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /workspaces/{workspaceId}/transfer-ownership:
+    parameters:
+      - $ref: "#/components/parameters/workspaceId"
+    post:
+      summary: Transfer ownership to an existing member
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId: { type: string, format: uuid }
+      responses:
+        "200": { description: Owner and membership roles changed atomically }
+        "403": { $ref: "#/components/responses/Forbidden" }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    workspaceId:
+      name: workspaceId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  schemas:
+    TokenRequest:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, minLength: 32 }
+    User:
+      type: object
+      required: [id, email, fullName, isVerified]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        fullName: { type: string }
+        avatarUrl: { type: string, format: uri, nullable: true }
+        isVerified: { type: boolean }
+    Workspace:
+      type: object
+      required: [id, name, slug, ownerId, role]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+        ownerId: { type: string, format: uuid }
+        role: { type: string, enum: [OWNER, ADMIN, MEMBER] }
+    Member:
+      allOf:
+        - $ref: "#/components/schemas/User"
+        - type: object
+          required: [role, joinedAt]
+          properties:
+            role: { type: string, enum: [OWNER, ADMIN, MEMBER] }
+            joinedAt: { type: string, format: date-time }
+    ApiError:
+      type: object
+      required: [code, message, details]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: { type: [object, "null"] }
+  responses:
+    Unauthorized:
+      description: Authentication failed or a token expired/was already consumed
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    Forbidden:
+      description: The caller is not authorized for this Workspace or operation
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }
+    Conflict:
+      description: The request conflicts with current state or a tenant limit
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ApiError" }

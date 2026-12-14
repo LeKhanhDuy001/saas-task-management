@@ -73,3 +73,18 @@ export default defineConfig([
 ])
 
 ```
+# TV1: Account and Workspace screens
+
+## Run
+
+```sh
+npm ci
+cp .env.example .env
+npm run dev
+```
+
+Set `VITE_AUTH_API_MODE=api` and `VITE_API_BASE_URL=/api/v1` to connect to NestJS. For an offline UI walkthrough, set `VITE_AUTH_API_MODE=mock`; the mock mode stores demo users and workspaces in this browser only and is not an authentication implementation.
+
+The mock sign-in is `owner@example.com` with any password of at least 8 characters. New mock registrations must use the **Simulate email verification** action. Mock workspaces, membership, invitations, and profile edits are stored in browser `localStorage`.
+
+The production frontend container is in [Dockerfile](./Dockerfile); VPC, ALB, security-group, and SES handoff notes are in [TV1 cloud design](../../docs/cloud/tv1/README.md).

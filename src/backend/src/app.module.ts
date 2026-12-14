@@ -3,12 +3,29 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 import { HealthController } from './health/health.controller.js';
+import { AuthModule } from './auth/auth.module.js';
+import { UsersModule } from './users/users.module.js';
+import { WorkspacesModule } from './workspaces/workspaces.module.js';
 import { PlansModule } from './plans/plans.module.js';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module.js';
 
 @Module({
-  imports: [PrismaModule, PlansModule, SubscriptionsModule],
-  controllers: [AppController, HealthController],
-  providers: [AppService],
+  imports: [
+    PrismaModule,
+    AuthModule,
+    UsersModule,
+    WorkspacesModule,
+    PlansModule,
+    SubscriptionsModule,
+  ],
+
+  controllers: [
+    AppController,
+    HealthController,
+  ],
+
+  providers: [
+    AppService,
+  ],
 })
 export class AppModule {}
