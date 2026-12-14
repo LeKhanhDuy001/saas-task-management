@@ -1,4 +1,4 @@
-import { Inject, Injectable,} from '@nestjs/common';
+import { Inject, Injectable, } from '@nestjs/common';
 import type Stripe from 'stripe';
 import { STRIPE_CLIENT } from './stripe.constants.js';
 import type { CreateCheckoutSessionInput, } from './interfaces/create-checkout-session.interface.js';
@@ -8,7 +8,7 @@ export class StripeService {
   constructor(
     @Inject(STRIPE_CLIENT)
     private readonly stripe: Stripe,
-  ) {}
+  ) { }
 
   async retrievePrice(
     priceId: string,
@@ -47,6 +47,14 @@ export class StripeService {
       {
         idempotencyKey: input.idempotencyKey,
       },
+    );
+  }
+
+  async retrieveCheckoutSession(
+    sessionId: string,
+  ): Promise<Stripe.Checkout.Session> {
+    return this.stripe.checkout.sessions.retrieve(
+      sessionId,
     );
   }
 }
