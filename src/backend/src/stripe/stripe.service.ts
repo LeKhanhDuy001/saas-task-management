@@ -1,6 +1,7 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable,} from '@nestjs/common';
 import type Stripe from 'stripe';
 import { STRIPE_CLIENT } from './stripe.constants.js';
+import type { CreateCheckoutSessionInput, } from './interfaces/create-checkout-session.interface.js';
 
 @Injectable()
 export class StripeService {
@@ -13,5 +14,39 @@ export class StripeService {
     priceId: string,
   ): Promise<Stripe.Price> {
     return this.stripe.prices.retrieve(priceId);
+  }
+
+  async createCheckoutSession(
+    input: CreateCheckoutSessionInput,
+  ): Promise<Stripe.Checkout.Session> {
+    const metadata = {
+      workspaceId: input.workspaceId,
+      planId: input.planId,
+    };
+
+    return this.stripe.checkout.sessions.create(
+      {
+        mode: 'subscription',
+        line_items: [
+          {
+            price: input.stripePriceId,
+            quantity: 1,
+          },
+        ],
+        success_url: input.successUrl,
+        cancel_url: input.cancelUrl,
+        client_reference_id: input.workspaceId,
+        metadata,
+        subscription_data: {
+          metadata,
+        },
+        ...(input.customerId
+          ? { customer: input.customerId }
+          : {}),
+      },
+      {
+        idempotencyKey: input.idempotencyKey,
+      },
+    );
   }
 }
