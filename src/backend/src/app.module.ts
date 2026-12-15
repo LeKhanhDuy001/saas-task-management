@@ -13,6 +13,7 @@ import { WebhooksModule } from './webhooks/webhooks.module.js';
 import { InvoicesModule } from './invoices/invoices.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
 import { CustomerPortalModule } from './customer-portal/customer-portal.module.js';
+import { BillingDashboardModule } from './billing-dashboard/billing-dashboard.module.js';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { CustomerPortalModule } from './customer-portal/customer-portal.module.j
     InvoicesModule,
     PaymentsModule,
     CustomerPortalModule,
+    BillingDashboardModule,
   ],
 
   controllers: [
