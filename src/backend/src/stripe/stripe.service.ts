@@ -85,4 +85,12 @@ export class StripeService {
       subscriptionId,
     );
   }
+
+  listPaidInvoicePayments(invoiceId: string) {
+    return this.stripe.invoicePayments.list({
+      invoice: invoiceId,
+      status: 'paid',
+      limit: 100,
+    });
+  }
 }

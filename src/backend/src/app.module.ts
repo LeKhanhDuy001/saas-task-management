@@ -11,6 +11,7 @@ import { SubscriptionsModule } from './subscriptions/subscriptions.module.js';
 import { BillingModule } from './billing/billing.module.js';
 import { WebhooksModule } from './webhooks/webhooks.module.js';
 import { InvoicesModule } from './invoices/invoices.module.js';
+import { PaymentsModule } from './payments/payments.module.js';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { InvoicesModule } from './invoices/invoices.module.js';
     BillingModule,
     WebhooksModule,
     InvoicesModule,
+    PaymentsModule,
   ],
 
   controllers: [
