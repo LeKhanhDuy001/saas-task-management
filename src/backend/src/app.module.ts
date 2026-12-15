@@ -9,6 +9,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
 import { PlansModule } from './plans/plans.module.js';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module.js';
 import { BillingModule } from './billing/billing.module.js';
+import { WebhooksModule } from './webhooks/webhooks.module.js';
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { BillingModule } from './billing/billing.module.js';
     PlansModule,
     SubscriptionsModule,
     BillingModule,
+    WebhooksModule,
   ],
 
   controllers: [
