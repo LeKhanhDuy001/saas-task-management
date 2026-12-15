@@ -256,7 +256,7 @@ describe('InvoicePaidService', () => {
 
     invoice.lines.data[0]!
       .pricing.price_details.price =
-        'price_incorrect';
+      'price_incorrect';
 
     stripeMock.retrieveInvoice.mockResolvedValue(invoice);
     const result = await service.processPendingEvents();
@@ -287,6 +287,66 @@ describe('InvoicePaidService', () => {
         latest_invoice: 'in_newer_invoice',
       });
 
+    const result = await service.processPendingEvents();
+
+    expect(result.failed).toBe(1);
+    expect(repositoryMock.processPaidInvoice,).not.toHaveBeenCalled();
+  });
+
+  // TEST 8
+  it('should verify a paid renewal invoice', async () => {
+    stripeMock.retrieveInvoice
+      .mockResolvedValue({
+        ...mockInvoice,
+        billing_reason: 'subscription_cycle',
+      });
+
+    const result = await service.processPendingEvents();
+
+    expect(
+      repositoryMock.processPaidInvoice,
+    ).toHaveBeenCalledWith(
+      'event-1',
+      expect.objectContaining({
+        workspaceId,
+        planId,
+        billingReason: 'subscription_cycle',
+        stripeSubscriptionId: 'sub_test_123',
+        amountPaid: 999,
+      }),
+    );
+
+    expect(result.processed).toBe(1);
+    expect(result.failed).toBe(0);
+  });
+
+  // TEST 9
+  it('should ignore unsupported invoice billing reasons', async () => {
+    stripeMock.retrieveInvoice
+      .mockResolvedValue({
+        ...mockInvoice,
+        billing_reason: 'subscription_update',
+      });
+
+    const result = await service.processPendingEvents();
+
+    expect(result.ignored).toBe(1);
+    expect(
+      repositoryMock.ignoreEvent,
+    ).toHaveBeenCalledWith(
+      'event-1',
+    );
+
+    expect(repositoryMock.processPaidInvoice,).not.toHaveBeenCalled();
+  });
+
+  // TEST 10
+  it('should reject renewal invoices with mismatched billing periods', async () => {
+    const invoice = structuredClone(mockInvoice,);
+
+    invoice.billing_reason = 'subscription_cycle';
+    invoice.lines.data[0]!.period.end += 86400;
+    stripeMock.retrieveInvoice.mockResolvedValue(invoice);
     const result = await service.processPendingEvents();
 
     expect(result.failed).toBe(1);

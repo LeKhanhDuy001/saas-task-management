@@ -10,6 +10,9 @@ export interface PaidInvoiceData {
   stripePriceId: string;
   stripeInvoiceId: string;
   invoiceNumber: string | null;
+  billingReason:
+  | 'subscription_create'
+  | 'subscription_cycle';
   amountDue: number;
   amountPaid: number;
   unitAmount: number;

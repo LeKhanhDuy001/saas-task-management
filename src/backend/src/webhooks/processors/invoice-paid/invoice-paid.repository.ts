@@ -7,12 +7,12 @@ import type {
   IInvoicePaidRepository,
   PaidInvoiceData,
 } from './invoice-paid-repository.interface.js';
+import type { Prisma, } from '../../../generated/prisma/client.js';
 
 @Injectable()
 export class InvoicePaidRepository
-  implements IInvoicePaidRepository
-{
-  constructor(private readonly prisma: PrismaService,) {}
+  implements IInvoicePaidRepository {
+  constructor(private readonly prisma: PrismaService,) { }
 
   // 1. Tìm hóa đơn đăng ký mới đang chờ xử lý
   async findPendingEvents(
@@ -21,21 +21,44 @@ export class InvoicePaidRepository
     return this.prisma.webhookEvent.findMany({
       where: {
         status: WEBHOOK_EVENT_STATUS.RECEIVED,
-        eventType: STRIPE_EVENT_TYPE.INVOICE_PAID,
-        payload: {
-          path: [
-            'data',
-            'object',
-            'billing_reason',
-          ],
-          equals: 'subscription_create',
-        },
+
+        eventType:
+          STRIPE_EVENT_TYPE.INVOICE_PAID,
+
+        OR: [
+          {
+            payload: {
+              path: [
+                'data',
+                'object',
+                'billing_reason',
+              ],
+
+              equals: 'subscription_create',
+            },
+          },
+
+          {
+            payload: {
+              path: [
+                'data',
+                'object',
+                'billing_reason',
+              ],
+
+              equals: 'subscription_cycle',
+            },
+          },
+        ],
       },
+
       orderBy: [
         { receivedAt: 'asc' },
         { id: 'asc' },
       ],
+
       take: limit,
+
       select: {
         id: true,
         providerEventId: true,
@@ -159,17 +182,40 @@ export class InvoicePaidRepository
       if (existingInvoice) {
         if (
           existingInvoice.subscription.workspaceId
-            !== data.workspaceId ||
+          !== data.workspaceId ||
 
           existingInvoice.subscription.planId
-            !== data.planId ||
+          !== data.planId ||
 
           existingInvoice.subscription.stripeSubscriptionId
-            !== data.stripeSubscriptionId
+          !== data.stripeSubscriptionId
         ) {
           throw new Error('Existing invoice ownership mismatch',);
         }
+
+        // Invoice đã được thanh toán và lưu trước đó
+        if (existingInvoice.status === 'paid') {
+          await markProcessed();
+          return true;
+        }
+
+        // Chỉ cho phép cập nhật hóa đơn open khi gia hạn
+        if (
+          data.billingReason !== 'subscription_cycle' ||
+          existingInvoice.status !== 'open'
+        ) {
+          throw new Error(
+            'Unexpected existing invoice status',
+          );
+        }
+      }
+
+      // Xử lý gia hạn Subscription hiện tại
+      if (data.billingReason === 'subscription_cycle') {
+        await this.renewSubscription(tx, data);
+
         await markProcessed();
+
         return true;
       }
 
@@ -179,7 +225,7 @@ export class InvoicePaidRepository
         data.periodEnd.getTime() <= Date.now() ||
         data.periodStart.getTime() > Date.now()
       ) {
-        throw new Error( 'Invalid subscription billing period',);
+        throw new Error('Invalid subscription billing period',);
       }
 
       // 2.7. Kiểm tra Stripe Subscription trùng
@@ -226,7 +272,7 @@ export class InvoicePaidRepository
               in: ['active', 'trialing'],
             },
           },
-          include: {plan: true,},
+          include: { plan: true, },
         });
 
       const freeSubscription = activeSubscriptions[0];
@@ -316,5 +362,134 @@ export class InvoicePaidRepository
       });
 
     return result.count === 1;
+  }
+
+  private async renewSubscription(
+    tx: Prisma.TransactionClient,
+    data: PaidInvoiceData,
+  ): Promise<void> {
+
+    // 1. Tìm Subscription Pro hiện tại
+    const subscription =
+      await tx.subscription.findUnique({
+        where: {
+          stripeSubscriptionId:
+            data.stripeSubscriptionId,
+        },
+      });
+
+    if (!subscription) {
+      throw new Error(
+        'Local Stripe subscription not found',
+      );
+    }
+
+    // 2. Kiểm tra Workspace và Plan
+    if (
+      subscription.workspaceId !==
+      data.workspaceId ||
+
+      subscription.planId !==
+      data.planId
+    ) {
+      throw new Error(
+        'Renewal subscription ownership mismatch',
+      );
+    }
+
+    // 3. Chỉ gia hạn Subscription đủ điều kiện
+    if (
+      !['active', 'past_due'].includes(
+        subscription.status,
+      )
+    ) {
+      throw new Error(
+        'Subscription is not eligible for renewal',
+      );
+    }
+
+    // 4. Kiểm tra thời hạn hiện tại
+    if (
+      !subscription.currentPeriodEnd ||
+      data.periodEnd <=
+      subscription.currentPeriodEnd ||
+      data.periodStart <
+      subscription.currentPeriodEnd
+    ) {
+      throw new Error(
+        'Renewal billing period is stale or overlapping',
+      );
+    }
+
+    // 5. Cập nhật Subscription
+    const updated =
+      await tx.subscription.updateMany({
+        where: {
+          id: subscription.id,
+          workspaceId: data.workspaceId,
+          planId: data.planId,
+          stripeSubscriptionId: data.stripeSubscriptionId,
+          status: {
+            in: ['active', 'past_due'],
+          },
+          currentPeriodEnd: subscription.currentPeriodEnd,
+        },
+        data: {
+          status: 'active',
+          currentPeriodStart: data.periodStart,
+          currentPeriodEnd: data.periodEnd,
+          cancelAtPeriodEnd: data.cancelAtPeriodEnd,
+        },
+      });
+
+    if (updated.count !== 1) {
+      throw new Error(
+        'Unable to renew subscription',
+      );
+    }
+
+    // 6. Tạo Invoice nếu chưa tồn tại
+    const invoiceData = {
+      subscriptionId: subscription.id,
+      stripeInvoiceId: data.stripeInvoiceId,
+      invoiceNumber: data.invoiceNumber,
+      amountDue: (data.amountDue / 100).toFixed(2),
+      currency: data.currency.toUpperCase(),
+      status: 'paid',
+      periodStart: data.periodStart,
+      periodEnd: data.periodEnd,
+      issuedAt: data.issuedAt,
+    };
+
+    await tx.invoice.createMany({
+      data: [invoiceData],
+      skipDuplicates: true,
+    });
+
+    // 7. Cập nhật hóa đơn open thành paid
+    const invoiceUpdated =
+      await tx.invoice.updateMany({
+        where: {
+          stripeInvoiceId: data.stripeInvoiceId,
+          subscriptionId: subscription.id,
+          status: { in: ['open', 'paid'],},
+        },
+
+        data: {
+          invoiceNumber: data.invoiceNumber,
+          amountDue: invoiceData.amountDue,
+          currency: invoiceData.currency,
+          status: 'paid',
+          periodStart: data.periodStart,
+          periodEnd: data.periodEnd,
+          issuedAt: data.issuedAt,
+        },
+      });
+
+    if (invoiceUpdated.count !== 1) {
+      throw new Error(
+        'Unable to synchronize renewal invoice',
+      );
+    }
   }
 }

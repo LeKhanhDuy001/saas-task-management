@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger,} from '@nestjs/common';
+import { Inject, Injectable, Logger, } from '@nestjs/common';
 import { isUUID } from 'class-validator';
 import { StripeService } from '../../../stripe/stripe.service.js';
 import { INVOICE_PAID_REPOSITORY } from './invoice-paid.constants.js';
@@ -12,7 +12,7 @@ export class InvoicePaidService {
     @Inject(INVOICE_PAID_REPOSITORY)
     private readonly repository: IInvoicePaidRepository,
     private readonly stripeService: StripeService,
-  ) {}
+  ) { }
 
   // 1. Xử lý một nhóm Invoice Event
   async processPendingEvents(
@@ -160,11 +160,20 @@ export class InvoicePaidService {
       !invoice ||
       invoice.id !== invoiceId ||
       invoice.livemode !== false ||
-      invoice.status !== 'paid' ||
-      invoice.billing_reason !==
-        'subscription_create'
+      invoice.status !== 'paid'
     ) {
-      throw new Error('Invoice is not eligible for activation',);
+      throw new Error(
+        'Invoice is not eligible for activation',
+      );
+    }
+
+    const billingReason = invoice.billing_reason;
+
+    if (
+      billingReason !== 'subscription_create' &&
+      billingReason !== 'subscription_cycle'
+    ) {
+      return null;
     }
 
     // 8.1. Lấy Subscription ID
@@ -313,10 +322,10 @@ export class InvoicePaidService {
       ) !== stripePriceId ||
 
       lineParent?.type !==
-        'subscription_item_details' ||
+      'subscription_item_details' ||
 
       lineSubscriptionDetails?.subscription_item
-        !== item?.id ||
+      !== item?.id ||
 
       lineSubscriptionDetails?.proration !== false ||
 
@@ -334,10 +343,10 @@ export class InvoicePaidService {
 
     if (
       linePeriod?.start !==
-        item?.current_period_start ||
+      item?.current_period_start ||
 
       linePeriod?.end !==
-        item?.current_period_end ||
+      item?.current_period_end ||
 
       periodEnd <= periodStart ||
 
@@ -378,6 +387,7 @@ export class InvoicePaidService {
         typeof invoice.number === 'string'
           ? invoice.number
           : null,
+      billingReason,
       amountDue,
       amountPaid,
       unitAmount,

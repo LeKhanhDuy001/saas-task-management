@@ -20,8 +20,8 @@ describe('InvoicePaidRepository', () => {
       updateMany: vi.fn(),
       update: vi.fn(),
     },
-    plan: {findUnique: vi.fn(),},
-    workspace: {updateMany: vi.fn(),},
+    plan: { findUnique: vi.fn(), },
+    workspace: { updateMany: vi.fn(), },
     subscription: {
       findUnique: vi.fn(),
       findFirst: vi.fn(),
@@ -32,6 +32,8 @@ describe('InvoicePaidRepository', () => {
     invoice: {
       findUnique: vi.fn(),
       create: vi.fn(),
+      createMany: vi.fn(),
+      updateMany: vi.fn(),
     },
   };
 
@@ -60,6 +62,7 @@ describe('InvoicePaidRepository', () => {
     periodEnd: new Date(Date.now() + 30 * 86400000),
     issuedAt: new Date(),
     cancelAtPeriodEnd: false,
+    billingReason: 'subscription_create',
   };
 
   beforeEach(async () => {
@@ -91,11 +94,11 @@ describe('InvoicePaidRepository', () => {
         {
           id: 'subscription-free',
           stripeSubscriptionId: null,
-          plan: {name: 'Free',},
+          plan: { name: 'Free', },
         },
       ]);
     txMock.subscription.updateMany.mockResolvedValue({ count: 1 });
-    txMock.subscription.create.mockResolvedValue({id: 'subscription-pro',});
+    txMock.subscription.create.mockResolvedValue({ id: 'subscription-pro', });
 
     moduleRef =
       await Test.createTestingModule({
@@ -116,25 +119,48 @@ describe('InvoicePaidRepository', () => {
   });
 
   // TEST 1
-  it('should find pending initial invoice events', async () => {
-    prismaMock.webhookEvent.findMany.mockResolvedValue([]);
+  it('should find initial and renewal invoice events', async () => {
+    prismaMock.webhookEvent.findMany
+      .mockResolvedValue([]);
+
     await repository.findPendingEvents(20);
+
     expect(
       prismaMock.webhookEvent.findMany,
     ).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           status: 'received',
+
           eventType: 'invoice.paid',
-          payload: {
-            path: [
-              'data',
-              'object',
-              'billing_reason',
-            ],
-            equals: 'subscription_create',
-          },
+
+          OR: [
+            {
+              payload: {
+                path: [
+                  'data',
+                  'object',
+                  'billing_reason',
+                ],
+
+                equals: 'subscription_create',
+              },
+            },
+
+            {
+              payload: {
+                path: [
+                  'data',
+                  'object',
+                  'billing_reason',
+                ],
+
+                equals: 'subscription_cycle',
+              },
+            },
+          ],
         },
+
         take: 20,
       }),
     );
@@ -249,6 +275,7 @@ describe('InvoicePaidRepository', () => {
   it('should not create duplicate invoices', async () => {
     txMock.invoice.findUnique
       .mockResolvedValue({
+        status: 'paid',
         subscription: {
           workspaceId: data.workspaceId,
           planId: data.planId,
@@ -282,4 +309,202 @@ describe('InvoicePaidRepository', () => {
 
     expect(txMock.subscription.create,).not.toHaveBeenCalled();
   });
+
+  // TEST 8
+  it('should renew an existing Pro subscription', async () => {
+    const renewalData = setupRenewalMocks();
+    const result =
+      await repository.processPaidInvoice(
+        'event-renewal',
+        renewalData,
+      );
+
+    expect(
+      txMock.subscription.updateMany,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'subscription-pro',
+        }),
+        data: {
+          status: 'active',
+          currentPeriodStart: renewalData.periodStart,
+          currentPeriodEnd: renewalData.periodEnd,
+          cancelAtPeriodEnd: false,
+        },
+      }),
+    );
+
+    expect(txMock.subscription.create,).not.toHaveBeenCalled();
+
+    expect(
+      txMock.invoice.createMany,
+    ).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          subscriptionId: 'subscription-pro',
+          stripeInvoiceId: renewalData.stripeInvoiceId,
+          status: 'paid',
+          amountDue: '9.99',
+        }),
+      ],
+      skipDuplicates: true,
+    });
+    expect(
+      txMock.webhookEvent.update,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: 'processed',
+        }),
+      }),
+    );
+    expect(result).toBe(true);
+  });
+
+  // TEST 9
+  it('should update an open invoice to paid after retry', async () => {
+    const renewalData = setupRenewalMocks();
+
+    txMock.invoice.findUnique
+      .mockResolvedValue({
+        status: 'open',
+        subscription: {
+          workspaceId: renewalData.workspaceId,
+          planId: renewalData.planId,
+          stripeSubscriptionId: renewalData.stripeSubscriptionId,
+        },
+      });
+
+    txMock.invoice.createMany.mockResolvedValue({ count: 0, });
+
+    const result =
+      await repository.processPaidInvoice(
+        'event-renewal',
+        renewalData,
+      );
+
+    expect(
+      txMock.invoice.updateMany,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          stripeInvoiceId: renewalData.stripeInvoiceId,
+          subscriptionId: 'subscription-pro',
+          status: { in: ['open', 'paid'], },
+        },
+        data: expect.objectContaining({ status: 'paid', }),
+      }),
+    );
+
+    expect(txMock.subscription.create,).not.toHaveBeenCalled();
+    expect(result).toBe(true);
+  });
+
+  // TEST 10
+  it('should reject a stale renewal billing period', async () => {
+    const renewalData = setupRenewalMocks();
+
+    txMock.subscription.findUnique
+      .mockResolvedValue({
+        id: 'subscription-pro',
+        workspaceId: renewalData.workspaceId,
+        planId: renewalData.planId,
+        status: 'active',
+        currentPeriodEnd:
+          new Date(
+            renewalData.periodEnd.getTime()
+            + 86400000,
+          ),
+      });
+
+    await expect(
+      repository.processPaidInvoice(
+        'event-renewal',
+        renewalData,
+      ),
+    ).rejects.toThrow(
+      'Renewal billing period is stale or overlapping',
+    );
+
+    expect(txMock.subscription.updateMany,).not.toHaveBeenCalled();
+  });
+
+  // TEST 11
+  it('should reject unknown renewal subscriptions', async () => {
+    const renewalData = setupRenewalMocks();
+
+    txMock.subscription.findUnique
+      .mockResolvedValue(null);
+
+    await expect(
+      repository.processPaidInvoice(
+        'event-renewal',
+        renewalData,
+      ),
+    ).rejects.toThrow(
+      'Local Stripe subscription not found',
+    );
+
+    expect(
+      txMock.subscription.create,
+    ).not.toHaveBeenCalled();
+
+    expect(
+      txMock.invoice.createMany,
+    ).not.toHaveBeenCalled();
+  });
+
+  // TEST 12
+  it('should not mark renewal processed when invoice synchronization fails', async () => {
+    const renewalData = setupRenewalMocks();
+
+    txMock.invoice.updateMany
+      .mockResolvedValue({
+        count: 0,
+      });
+
+    await expect(
+      repository.processPaidInvoice(
+        'event-renewal',
+        renewalData,
+      ),
+    ).rejects.toThrow(
+      'Unable to synchronize renewal invoice',
+    );
+
+    expect(
+      txMock.webhookEvent.update,
+    ).not.toHaveBeenCalled();
+  });
+
+  function setupRenewalMocks(): PaidInvoiceData {
+    const renewalData: PaidInvoiceData = {
+      ...data,
+      billingReason: 'subscription_cycle',
+      stripeInvoiceId: 'in_test_renewal',
+      invoiceNumber: 'TEST-0002',
+    };
+
+    txMock.subscription.findUnique
+      .mockResolvedValue({
+        id: 'subscription-pro',
+        workspaceId: renewalData.workspaceId,
+        planId: renewalData.planId,
+        stripeSubscriptionId: renewalData.stripeSubscriptionId,
+        status: 'active',
+        currentPeriodStart:
+          new Date(
+            renewalData.periodStart.getTime()
+            - 30 * 86400000,
+          ),
+        currentPeriodEnd: renewalData.periodStart,
+      });
+
+    txMock.subscription.updateMany.mockResolvedValue({ count: 1, });
+    txMock.invoice.createMany.mockResolvedValue({ count: 1, });
+    txMock.invoice.updateMany.mockResolvedValue({ count: 1, });
+
+    return renewalData;
+  }
 });
