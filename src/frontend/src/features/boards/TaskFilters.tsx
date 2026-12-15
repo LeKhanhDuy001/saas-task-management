@@ -12,7 +12,7 @@ type Props = {
   boards: Board[]
   boardId: string
   lists: TaskList[]
-  people: string[]
+  people: (string | { id: string; fullName: string })[]
   filters: Filters
   onBoardChange: (id: string) => void
   onChange: (filters: Filters) => void
@@ -79,7 +79,9 @@ export function TaskFilters({
           <option value="">Mọi người</option>
           <option value="unassigned">Chưa gán</option>
           {people.map((person) => (
-            <option key={person} value={person}>{person}</option>
+            typeof person === 'string'
+                ? <option key={person} value={person}>{person}</option>
+                : <option key={person.id} value={person.id}>{person.fullName}</option>
           ))}
         </select>
         <TaskIcon name="chevron" />

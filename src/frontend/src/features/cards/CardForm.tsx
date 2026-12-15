@@ -52,7 +52,7 @@ export function CardForm({ card, lists, preferredListId, people, onSave, onClose
           Hạn chót
           <input name="dueDate" type="date" defaultValue={card?.dueDate} />
         </label>
-        <label className="task-field">
+        {people.length > 0 && <label className="task-field">
           Người phụ trách
           <select name="assignee" defaultValue={card?.assignee ?? ''}>
             <option value="">Chưa gán</option>
@@ -60,7 +60,7 @@ export function CardForm({ card, lists, preferredListId, people, onSave, onClose
               <option key={person} value={person}>{person}</option>
             ))}
           </select>
-        </label>
+        </label>}
       </div>
       <div className="task-form-actions">
         <button type="button" className="task-button" onClick={onClose}>Hủy</button>

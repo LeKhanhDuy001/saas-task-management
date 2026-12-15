@@ -1,8 +1,8 @@
-# Tạo 19 bảng SaaS Task Management bằng Prisma 7.10.1 + Neon development
+# Tạo schema SaaS Task Management bằng Prisma 7.10.1
 
 ## Nội dung gói
 
-- `src/backend/prisma/schema.prisma`: 19 model; **132 cột** giữ tên từ `class_diagram(2).drawio` bằng `@map`, `@@map`.
+- `src/backend/prisma/schema.prisma`: 19 model lõi; **132 cột** giữ tên từ `class_diagram(2).drawio` bằng `@map`, `@@map`, cộng 3 bảng hỗ trợ Auth/Workspace của TV1.
 - `docs/database/class-diagram.drawio`: bản thiết kế gốc.
 - `docs/database/README_MIGRATION.md`: tài liệu này.
 
@@ -19,117 +19,45 @@
 
 **Các độ dài VARCHAR, nullable, defaults và UNIQUE bổ sung là đề xuất thiết kế. Cần review với nhóm trước khi áp dụng DB đang có dữ liệu.**
 
-## 1. Sao chép file vào project Ubuntu (WSL2)
+## TV1 — bảng Auth và lời mời Workspace
 
-Nếu đã tải file `schema_saas_task_management.prisma` vào Windows Downloads, trong terminal **Ubuntu**:
+Migration `20261207110000_tv1_auth_workspace` bổ sung `auth_tokens`, `refresh_tokens`, và `workspace_invitations`. Các token chỉ lưu dưới dạng hash; migration không thay đổi hay xóa 19 bảng lõi. Chạy migration trên PostgreSQL local trước. Không áp dụng lên Neon/shared DB nếu chưa được migration owner của nhóm review và phê duyệt.
 
-```bash
-cd ~/projects/saas-task-management-starter/src/backend
-cp prisma/schema.prisma prisma/schema.prisma.bak
-cp "/mnt/c/Users/PC/Downloads/schema_saas_task_management.prisma" prisma/schema.prisma
-```
+Để chạy local, bật PostgreSQL bằng `docker compose up -d postgres`, rồi dùng các `DATABASE_URL`/`DIRECT_URL` local trong [backend README](../../src/backend/README.md). Seed chỉ cho phép database local `saas_task` hoặc Neon development đã được allowlist; production/host khác sẽ bị từ chối.
 
-Hoặc giải nén gói zip từ Windows Downloads vào **project root**:
-
-```bash
-cd ~/projects/saas-task-management-starter
-cp src/backend/prisma/schema.prisma src/backend/prisma/schema.prisma.bak
-unzip -o "/mnt/c/Users/PC/Downloads/saas_task_management_prisma_19_tables.zip" -d .
-```
-
-Chỉ chọn **một** trong hai cách. Thay đường dẫn Downloads nếu Windows user khác `PC`.
-
-## 2. Kiểm tra schema và backend — KHÔNG đụng Neon
+## 1. Kiểm tra schema — không kết nối database
 
 ```bash
 cd ~/projects/saas-task-management-starter/src/backend
-npx prisma format
 npx prisma validate
 npx prisma generate
 npm run build
 ```
 
-Nếu `validate` báo lỗi, **chưa chạy migration**, gửi lỗi để sửa.
+Nếu `validate` báo lỗi, chưa chạy migration. Migrations đã có trong repository; không tạo lại migration khởi tạo từ `--from-empty`.
 
-## 3. Kiểm tra đúng branch và không có bảng sẵn
-
-Trước khi tạo migration, so sánh hostname `DIRECT_URL` với Neon Console → branch **development** → Connect (pooling **OFF**). Mỗi thành viên chỉ xem hostname, không chia sẻ password/URL đầy đủ.
+## 2. Migration đã có trong repository
 
 ```bash
-node --input-type=module -e '
-import "dotenv/config";
-const u = new URL(process.env.DIRECT_URL);
-console.log("DIRECT HOST:", u.hostname);
-console.log("DATABASE:", u.pathname.slice(1));
-if (u.hostname !== "ep-nameless-bonus-bimb37cf.c-5.ap-southeast-1.aws.neon.tech") {
-  console.error("STOP: DIRECT_URL khong khop host development da xac nhan!");
-  process.exit(1);
-}
-'
+ls -la prisma/migrations
 ```
 
-Nếu hostname Development đã đổi trên Neon, kiểm tra thủ công lại và cập nhật guard tương ứng. **Không chạy tiếp nếu host không khớp**.
+`20261201_init` tạo 19 bảng lõi. `20261207110000_tv1_auth_workspace` chỉ tạo thêm ba bảng Auth/Invitation của TV1. Review SQL trước khi áp dụng.
 
-Kiểm tra bảng hiện có (chỉ đọc):
+## 3. Áp dụng migration (chỉ database local khi phát triển)
 
-```bash
-node --input-type=module <<'NODE'
-import 'dotenv/config';
-import pg from 'pg';
-const client = new pg.Client({ connectionString: process.env.DIRECT_URL });
-try {
-  await client.connect();
-  const result = await client.query(`
-    SELECT table_name
-    FROM information_schema.tables
-    WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
-    ORDER BY table_name
-  `);
-  console.log('Bang dang co:', result.rows.map(r => r.table_name));
-  if (result.rows.length > 0) {
-    console.error('STOP: Database da co bang, khong tao migration from-empty!');
-    process.exitCode = 1;
-  }
-} finally { await client.end().catch(() => {}); }
-NODE
-```
-
-Nếu có bảng, dừng và kiểm tra trạng thái migrations/drift trước khi dùng các lệnh bên dưới. Nếu có nhiều người cùng làm, **chỉ một người quản lý migration**.
-
-## 4. Tạo file migration SQL để review — KHÔNG đụng Neon
-
-Chỉ dùng các lệnh dưới đây với một project chưa có migration. Xem trước bằng `ls -la prisma/migrations` nếu tồn tại.
+Chạy trên local PostgreSQL sau khi review SQL. Không trỏ các lệnh này tới Neon hay production nếu chưa có phê duyệt rõ ràng từ người quản lý migration:
 
 ```bash
-cd ~/projects/saas-task-management-starter/src/backend
-mkdir -p prisma/migrations/20261201_init
-printf 'provider = "postgresql"\n' > prisma/migrations/migration_lock.toml
-npx prisma migrate diff \
-  --from-empty \
-  --to-schema prisma/schema.prisma \
-  --script > prisma/migrations/20261201_init/migration.sql
-
-# Phải in ra 19 (nếu CLI thành công)
-grep -c '^CREATE TABLE' prisma/migrations/20261201_init/migration.sql
-
-# Xem SQL trước khi áp dụng
-less prisma/migrations/20261201_init/migration.sql
-```
-
-Nếu số lượng không phải 19 hoặc có `DROP TABLE`, dừng lại để kiểm tra. Lệnh `migrate diff` trên không kết nối database vì diff từ empty đến schema file.
-
-## 5. Áp dụng migration (THAO TÁC TẠO BẢNG THẬT trên Neon Development)
-
-Chỉ **một người** chạy sau khi đã kiểm tra SQL, DB trống và host chính xác:
-
-```bash
+DATABASE_URL='postgresql://taskapp:taskapp_local_only@localhost:5432/saas_task' \
+DIRECT_URL='postgresql://taskapp:taskapp_local_only@localhost:5432/saas_task' \
 npx prisma migrate deploy
 npx prisma generate
 ```
 
-`deploy` sử dụng `DIRECT_URL` qua `prisma7.config.ts`; có thay đổi thật trên branch Neon đang trỏ tới. **Không chạy trên production**.
+`deploy` dùng `DIRECT_URL` trong process; các lệnh ví dụ ở đây chỉ trỏ đến PostgreSQL local của Docker Compose. Không sử dụng một `.env` hiện có nếu chưa xác nhận nó trỏ tới local.
 
-## 6. Xác nhận bảng đã tạo (chỉ đọc)
+## 4. Xác nhận bảng đã tạo (chỉ đọc)
 
 ```bash
 node --input-type=module <<'NODE'
@@ -150,6 +78,6 @@ try {
 NODE
 ```
 
-Dự kiến **19 bảng nghiệp vụ + `_prisma_migrations` = 20 bảng** trên schema public khi migration ban đầu thành công.
+Dự kiến **22 bảng nghiệp vụ + `_prisma_migrations` = 23 bảng** khi cả migration lõi và migration TV1 đều áp dụng trên database local.
 
 **Không chạy** `prisma migrate reset`, `prisma db push` hoặc `npm audit fix --force` để tạo bảng.

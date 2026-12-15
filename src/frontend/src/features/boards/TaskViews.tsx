@@ -26,7 +26,7 @@ function StatusDot({ status }: { status: TaskList['status'] }) {
 
 function TaskDueDate({ card, list }: { card: TaskCard; list: TaskList }) {
   if (!card.dueDate) return null
-  const overdue = list.status !== 'done' && isOverdue(card.dueDate)
+  const overdue = !(card.completed ?? (list.status === 'done')) && isOverdue(card.dueDate)
 
   return (
     <time
@@ -109,7 +109,7 @@ export function TaskColumns({ lists, cards, editable, onOpen, onMove }: ColumnsP
                   }}
                 >
                   <span className="task-tile-id">#{card.number}</span>
-                  <strong className="task-tile-title">{card.title}</strong>
+                  <strong className="task-tile-title">{card.completed && '✓ '}{card.title}</strong>
                   {card.description && (
                     <span className="task-tile-description">{card.description}</span>
                   )}
@@ -151,7 +151,7 @@ export function TaskTable({ lists, cards, onOpen }: ViewProps) {
               <td>
                 <button type="button" onClick={() => onOpen(card.id)}>
                   <span className="task-tile-id">#{card.number}</span>
-                  <strong>{card.title}</strong>
+                  <strong>{card.completed && '✓ '}{card.title}</strong>
                 </button>
               </td>
               <td>

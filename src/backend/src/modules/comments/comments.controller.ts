@@ -1,39 +1,56 @@
-﻿import { Body, Controller, Delete, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Req } from '@nestjs/common';
+import { lockTaskBoard } from '../task-access/task-board-lock.js';
+import { Body, Controller, Delete, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { TaskAccessService } from '../task-access/task-access.service.js';
-import type { TaskRequest } from '../task-access/task-access.service.js';
 import { taskText } from '../task-access/task-input.js';
 
+import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
+import { WorkspaceMemberGuard } from '../../common/workspace-member.guard.js';
+import { WorkspaceRoleGuard } from '../../common/workspace-role.guard.js';
+import { WorkspaceRoles } from '../../common/workspace-roles.decorator.js';
+import { CurrentUser } from '../../common/current-user.decorator.js';
+import type { AuthenticatedUser } from '../../common/authenticated-user.js';
+
+@UseGuards(JwtAuthGuard, WorkspaceMemberGuard, WorkspaceRoleGuard)
+@WorkspaceRoles('OWNER', 'ADMIN', 'MEMBER')
 @Controller('api/v1/workspaces/:workspaceId/cards/:cardId/comments')
 export class CommentsController {
-  constructor(private readonly prisma: PrismaService, private readonly access: TaskAccessService) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   @Post()
-  async create(@Req() req: TaskRequest, @Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('cardId', ParseUUIDPipe) cardId: string, @Body('content') content: unknown) {
-    const userId = await this.access.require(req, workspaceId);
-    const card = await this.prisma.card.findFirst({ where: { id: cardId, list: { board: { workspaceId } } }, select: { id: true } });
-    if (!card) throw new NotFoundException();
-    return this.prisma.comment.create({ data: { cardId, userId, content: taskText(content, 'content', 10000) } });
+  async create(@CurrentUser() actor: AuthenticatedUser, @Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('cardId', ParseUUIDPipe) cardId: string, @Body('content') content: unknown) {
+    return this.prisma.$transaction(async (tx) => {
+      await lockTaskBoard(tx, workspaceId, { cardId });
+      const userId = actor.id;
+      const card = await tx.card.findFirst({ where: { id: cardId, list: { board: { workspaceId } } }, select: { id: true } });
+      if (!card) throw new NotFoundException();
+      return tx.comment.create({ data: { cardId, userId, content: taskText(content, 'content', 10000) } });
+    });
   }
 
   @Patch(':commentId')
-  async update(@Req() req: TaskRequest, @Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('cardId', ParseUUIDPipe) cardId: string, @Param('commentId', ParseUUIDPipe) id: string, @Body('content') content: unknown) {
-    const userId = await this.access.require(req, workspaceId);
-    const [comment] = await this.prisma.comment.updateManyAndReturn({
-      where: { id, cardId, userId, card: { list: { board: { workspaceId } } } },
-      data: { content: taskText(content, 'content', 10000) },
+  async update(@CurrentUser() actor: AuthenticatedUser, @Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('cardId', ParseUUIDPipe) cardId: string, @Param('commentId', ParseUUIDPipe) id: string, @Body('content') content: unknown) {
+    return this.prisma.$transaction(async (tx) => {
+      await lockTaskBoard(tx, workspaceId, { cardId });
+      const userId = actor.id;
+      const [comment] = await tx.comment.updateManyAndReturn({
+        where: { id, cardId, userId, card: { list: { board: { workspaceId } } } },
+        data: { content: taskText(content, 'content', 10000) },
+      });
+      if (!comment) throw new NotFoundException();
+      return comment;
     });
-    if (!comment) throw new NotFoundException();
-    return comment;
   }
 
   @Delete(':commentId')
   @HttpCode(204)
-  async remove(@Req() req: TaskRequest, @Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('cardId', ParseUUIDPipe) cardId: string, @Param('commentId', ParseUUIDPipe) id: string) {
-    const userId = await this.access.require(req, workspaceId);
-    const { count } = await this.prisma.comment.deleteMany({
-      where: { id, cardId, userId, card: { list: { board: { workspaceId } } } },
+  async remove(@CurrentUser() actor: AuthenticatedUser, @Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('cardId', ParseUUIDPipe) cardId: string, @Param('commentId', ParseUUIDPipe) id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await lockTaskBoard(tx, workspaceId, { cardId });
+      const userId = actor.id;
+      const { count } = await tx.comment.deleteMany({
+        where: { id, cardId, userId, card: { list: { board: { workspaceId } } } },
+      });
+      if (!count) throw new NotFoundException();
     });
-    if (!count) throw new NotFoundException();
   }
 }

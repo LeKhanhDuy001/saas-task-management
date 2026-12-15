@@ -9,6 +9,7 @@ type Props = {
   onUpdateBoard: (board: Board) => void
   onAddList: (name: string) => void
   onRenameList: (id: string, name: string) => void
+  onArchiveList?: (id: string) => void
   onMoveList: (id: string, direction: -1 | 1) => void
 }
 
@@ -33,6 +34,7 @@ export function ProjectSettings({
   onUpdateBoard,
   onAddList,
   onRenameList,
+  onArchiveList,
   onMoveList,
 }: Props) {
   if (!canManage) {
@@ -63,6 +65,18 @@ export function ProjectSettings({
               </label>
               <button className="task-button">Đổi tên</button>
             </form>
+          )}
+          {!board.archived && (
+            <label className="task-field">
+              Màu nền dự án
+              <select value={board.background ?? ''} onChange={(event) =>
+                onUpdateBoard({ ...board, background: event.target.value || null })}>
+                <option value="">Mặc định</option>
+                <option value="#eef4ff">Xanh lam</option>
+                <option value="#edf7f1">Xanh lá</option>
+                <option value="#fff5e6">Cam nhạt</option>
+              </select>
+            </label>
           )}
           <button
             type="button"
@@ -101,6 +115,8 @@ export function ProjectSettings({
                     disabled={index === lists.length - 1}
                     onClick={() => onMoveList(list.id, 1)}
                   >→</button>
+                  {onArchiveList && <button type="button" className="task-button"
+                    onClick={() => onArchiveList(list.id)}>Lưu trữ cột</button>}
                 </form>
               ))}
               <form

@@ -2,6 +2,7 @@ export type Board = {
   id: string
   workspaceId: string
   name: string
+  background?: string | null
   archived: boolean
 }
 
@@ -23,7 +24,7 @@ export type TaskDraft = {
   assignee: string
 }
 
-export type TaskCard = TaskDraft & { number: number }
+export type TaskCard = TaskDraft & { number: number | string; completed?: boolean; memberIds?: string[] }
 
 export const workspaces = [
   { id: 'alpha', name: 'Workspace Alpha', canManage: true, people: ['An', 'Minh'] },

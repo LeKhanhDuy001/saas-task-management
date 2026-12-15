@@ -1,4 +1,5 @@
 .task-layout,
+.workspace-tasks,
 .task-dialog {
   --task-ink: #14213b;
   --task-muted: #546582;
@@ -9,6 +10,17 @@
   --task-primary: #203883;
   --task-primary-hover: #182c6c;
   --task-radius: 13px;
+}
+
+.workspace-tasks {
+  background: var(--task-bg);
+}
+
+.workspace-tasks fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 
 .task-layout {

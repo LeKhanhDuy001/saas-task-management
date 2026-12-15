@@ -1,4 +1,4 @@
-﻿# PostgreSQL local cho TV2
+# PostgreSQL local cho TV2
 
 Từ thư mục gốc repo, khởi động riêng PostgreSQL trong Compose.
 
@@ -32,6 +32,6 @@ docker compose exec postgres psql -U taskapp -d saas_task -c "SELECT count(*) FR
 docker compose stop postgres
 ```
 
-Schema ban đầu có 19 bảng ứng dụng. Bằng chứng chạy local gồm trạng thái healthy, số bảng và kết quả test. Neon `development` dùng credential của nhóm và có quy trình migration riêng do người phụ trách thực hiện.
+Schema ban đầu có 19 bảng ứng dụng; sau khi áp dụng thêm migration `20261207110000_tv1_auth_workspace` sẽ có 22 bảng ứng dụng (và `_prisma_migrations` là 23). Bằng chứng chạy local gồm trạng thái healthy, số bảng và kết quả test. Neon `development` dùng credential của nhóm và có quy trình migration riêng do người phụ trách thực hiện.
 
 Seed hiện tại chỉ cho phép Neon development. Bài e2e TV2 tự tạo hai Workspace và dữ liệu fixture trên DB local, rồi dọn dữ liệu thử sau khi chạy.

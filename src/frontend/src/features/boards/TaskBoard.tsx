@@ -34,7 +34,7 @@ export function TaskBoard() {
   const [filters, setFilters] = useState(emptyFilters)
   const [view, setView] = useState<'board' | 'list'>('board')
   const [dialog, setDialog] = useState<Dialog | null>(null)
-  const nextCardNumber = useRef(Math.max(...initialCards.map((card) => card.number)) + 1)
+  const nextCardNumber = useRef(Math.max(...initialCards.map((card) => Number(card.number))) + 1)
 
   const workspace = workspaces.find((item) => item.id === workspaceId) ?? workspaces[0]
   const workspaceBoards = boards.filter((board) => board.workspaceId === workspace.id)
@@ -184,7 +184,7 @@ export function TaskBoard() {
         onShowArchive={() => archivedBoard && selectBoard(archivedBoard.id)}
       />
 
-      <main className="task-board">
+      <main className="task-board" style={{ backgroundColor: board?.background ?? undefined }}>
         <header className="task-top">
           <div>
             <h1>Công việc</h1>
