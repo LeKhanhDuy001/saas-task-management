@@ -11,6 +11,9 @@ import { WebhookProcessorService } from './processors/webhook-processor.service.
 import { INVOICE_PAID_REPOSITORY } from './processors/invoice-paid/invoice-paid.constants.js';
 import { InvoicePaidRepository } from './processors/invoice-paid/invoice-paid.repository.js';
 import { InvoicePaidService } from './processors/invoice-paid/invoice-paid.service.js';
+import { INVOICE_PAYMENT_FAILED_REPOSITORY, } from './processors/invoice-payment-failed/invoice-payment-failed.constants.js';
+import { InvoicePaymentFailedRepository, } from './processors/invoice-payment-failed/invoice-payment-failed.repository.js';
+import { InvoicePaymentFailedService, } from './processors/invoice-payment-failed/invoice-payment-failed.service.js';
 
 @Module({
   imports: [
@@ -26,6 +29,7 @@ import { InvoicePaidService } from './processors/invoice-paid/invoice-paid.servi
     WebhooksService,
     WebhookProcessorService,
     InvoicePaidService,
+    InvoicePaymentFailedService,
     {
       provide: WEBHOOK_REPOSITORY,
       useClass: WebhookRepository,
@@ -38,12 +42,21 @@ import { InvoicePaidService } from './processors/invoice-paid/invoice-paid.servi
       provide: INVOICE_PAID_REPOSITORY,
       useClass: InvoicePaidRepository,
     },
+    {
+      provide: INVOICE_PAYMENT_FAILED_REPOSITORY,
+      useClass: InvoicePaymentFailedRepository,
+    },
+    {
+      provide: INVOICE_PAYMENT_FAILED_REPOSITORY,
+      useClass: InvoicePaymentFailedRepository,
+    },
   ],
 
   exports: [
     WebhooksService,
     WebhookProcessorService,
     InvoicePaidService,
+    InvoicePaymentFailedService,
   ],
 })
 export class WebhooksModule { }
