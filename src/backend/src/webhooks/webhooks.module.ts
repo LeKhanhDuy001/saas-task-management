@@ -21,6 +21,9 @@ import { SUBSCRIPTION_CANCELLATION_REPOSITORY, } from './processors/subscription
 import { SubscriptionCancellationRepository, } from './processors/subscription-cancellation/subscription-cancellation.repository.js';
 import { SubscriptionCancellationService, } from './processors/subscription-cancellation/subscription-cancellation.service.js';
 import { WebhookWorkerService, } from './workers/webhook-worker.service.js';
+import { WEBHOOK_RETRY_REPOSITORY, } from './retry/webhook-retry.constants.js';
+import { WebhookRetryRepository, } from './retry/webhook-retry.repository.js';
+import { WebhookRetryService, } from './retry/webhook-retry.service.js';
 
 @Module({
   imports: [
@@ -40,6 +43,7 @@ import { WebhookWorkerService, } from './workers/webhook-worker.service.js';
     SubscriptionUpdatedService,
     SubscriptionCancellationService,
     WebhookWorkerService,
+    WebhookRetryService,
     {
       provide: WEBHOOK_REPOSITORY,
       useClass: WebhookRepository,
@@ -68,6 +72,10 @@ import { WebhookWorkerService, } from './workers/webhook-worker.service.js';
       provide: SUBSCRIPTION_CANCELLATION_REPOSITORY,
       useClass: SubscriptionCancellationRepository,
     },
+    {
+      provide: WEBHOOK_RETRY_REPOSITORY,
+      useClass: WebhookRetryRepository,
+    },
   ],
 
   exports: [
@@ -78,6 +86,7 @@ import { WebhookWorkerService, } from './workers/webhook-worker.service.js';
     SubscriptionUpdatedService,
     SubscriptionCancellationService,
     WebhookWorkerService,
+    WebhookRetryService,
   ],
 })
 export class WebhooksModule { }
