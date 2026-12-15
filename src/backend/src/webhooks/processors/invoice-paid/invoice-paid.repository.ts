@@ -210,13 +210,37 @@ export class InvoicePaidRepository
         }
       }
 
-      // Xử lý gia hạn Subscription hiện tại
-      if (data.billingReason === 'subscription_cycle') {
-        await this.renewSubscription(tx, data);
+      // Kiểm tra Subscription đã bị hủy hay chưa
+      const cancellationEvent =
+        await tx.webhookEvent.findFirst({
+          where: {
+            eventType:
+              STRIPE_EVENT_TYPE.SUBSCRIPTION_DELETED,
 
-        await markProcessed();
+            status:
+              WEBHOOK_EVENT_STATUS.PROCESSED,
 
-        return true;
+            payload: {
+              path: [
+                'data',
+                'object',
+                'id',
+              ],
+
+              equals:
+                data.stripeSubscriptionId,
+            },
+          },
+
+          select: {
+            id: true,
+          },
+        });
+
+      if (cancellationEvent) {
+        throw new Error(
+          'Stripe subscription has already ended',
+        );
       }
 
       // 2.6. Kiểm tra chu kỳ dịch vụ
@@ -226,6 +250,15 @@ export class InvoicePaidRepository
         data.periodStart.getTime() > Date.now()
       ) {
         throw new Error('Invalid subscription billing period',);
+      }
+
+      // Xử lý gia hạn Subscription hiện tại
+      if (data.billingReason === 'subscription_cycle') {
+        await this.renewSubscription(tx, data);
+
+        await markProcessed();
+
+        return true;
       }
 
       // 2.7. Kiểm tra Stripe Subscription trùng
@@ -399,7 +432,7 @@ export class InvoicePaidRepository
 
     // 3. Chỉ gia hạn Subscription đủ điều kiện
     if (
-      !['active', 'past_due'].includes(
+      !['active', 'past_due', 'unpaid'].includes(
         subscription.status,
       )
     ) {
@@ -430,7 +463,7 @@ export class InvoicePaidRepository
           planId: data.planId,
           stripeSubscriptionId: data.stripeSubscriptionId,
           status: {
-            in: ['active', 'past_due'],
+            in: ['active', 'past_due', 'unpaid'],
           },
           currentPeriodEnd: subscription.currentPeriodEnd,
         },
@@ -472,7 +505,7 @@ export class InvoicePaidRepository
         where: {
           stripeInvoiceId: data.stripeInvoiceId,
           subscriptionId: subscription.id,
-          status: { in: ['open', 'paid'],},
+          status: { in: ['open', 'paid'], },
         },
 
         data: {

@@ -19,6 +19,7 @@ describe('InvoicePaidRepository', () => {
     webhookEvent: {
       updateMany: vi.fn(),
       update: vi.fn(),
+      findFirst: vi.fn(),
     },
     plan: { findUnique: vi.fn(), },
     workspace: { updateMany: vi.fn(), },
@@ -99,6 +100,7 @@ describe('InvoicePaidRepository', () => {
       ]);
     txMock.subscription.updateMany.mockResolvedValue({ count: 1 });
     txMock.subscription.create.mockResolvedValue({ id: 'subscription-pro', });
+    txMock.webhookEvent.findFirst.mockResolvedValue(null);
 
     moduleRef =
       await Test.createTestingModule({
@@ -472,6 +474,115 @@ describe('InvoicePaidRepository', () => {
     ).rejects.toThrow(
       'Unable to synchronize renewal invoice',
     );
+
+    expect(
+      txMock.webhookEvent.update,
+    ).not.toHaveBeenCalled();
+  });
+
+  // TEST 13
+  it('should restore an unpaid subscription after successful renewal', async () => {
+    const renewalData = setupRenewalMocks();
+
+    txMock.subscription.findUnique
+      .mockResolvedValue({
+        id: 'subscription-pro',
+        workspaceId: renewalData.workspaceId,
+        planId: renewalData.planId,
+        stripeSubscriptionId: renewalData.stripeSubscriptionId,
+        status: 'unpaid',
+        currentPeriodEnd: renewalData.periodStart,
+      });
+
+    const result =
+      await repository.processPaidInvoice(
+        'event-renewal',
+        renewalData,
+      );
+
+    expect(
+      txMock.subscription.updateMany,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: {
+            in: [
+              'active',
+              'past_due',
+              'unpaid',
+            ],
+          },
+        }),
+
+        data: expect.objectContaining({
+          status: 'active',
+          currentPeriodEnd: renewalData.periodEnd,
+        }),
+      }),
+    );
+
+    expect(txMock.subscription.create,).not.toHaveBeenCalled();
+    expect(result).toBe(true);
+  });
+
+  // TEST 14
+  it('should not activate a previously canceled Stripe subscription', async () => {
+
+    txMock.invoice.findUnique
+      .mockResolvedValue(null);
+
+    txMock.webhookEvent.findFirst
+      .mockResolvedValue({
+        id: 'processed-cancellation-event',
+      });
+
+    await expect(
+      repository.processPaidInvoice(
+        'event-1',
+        data,
+      ),
+    ).rejects.toThrow(
+      'Stripe subscription has already ended',
+    );
+
+    expect(
+      txMock.webhookEvent.findFirst,
+    ).toHaveBeenCalledTimes(1);
+
+    expect(
+      txMock.subscription.create,
+    ).not.toHaveBeenCalled();
+
+    expect(
+      txMock.subscription.updateMany,
+    ).not.toHaveBeenCalled();
+  });
+
+  // TEST 15
+  it('should not renew a previously canceled Stripe subscription', async () => {
+    const renewalData = setupRenewalMocks();
+
+    txMock.webhookEvent.findFirst
+      .mockResolvedValue({
+        id: 'processed-cancellation-event',
+      });
+
+    await expect(
+      repository.processPaidInvoice(
+        'event-renewal',
+        renewalData,
+      ),
+    ).rejects.toThrow(
+      'Stripe subscription has already ended',
+    );
+
+    expect(
+      txMock.subscription.updateMany,
+    ).not.toHaveBeenCalled();
+
+    expect(
+      txMock.invoice.createMany,
+    ).not.toHaveBeenCalled();
 
     expect(
       txMock.webhookEvent.update,
