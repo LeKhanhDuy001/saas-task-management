@@ -2,7 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import { WEBHOOK_EVENT_STATUS } from '../../webhooks.constants.js';
 import { STRIPE_EVENT_TYPE } from '../webhook-processor.constants.js';
-import type { PendingWebhookEvent, } from '../../repositories/webhook-processor-repository.interface.js';
+import { buildRetryEligibility, buildRetryClaimWhere } from '../../retry/webhook-retry.constants.js';
+import type { RetryablePendingWebhookEvent, } from '../../repositories/webhook-processor-repository.interface.js';
 import type {
   IInvoicePaidRepository,
   PaidInvoiceData,
@@ -15,56 +16,21 @@ export class InvoicePaidRepository
   constructor(private readonly prisma: PrismaService,) { }
 
   // 1. Tìm hóa đơn đăng ký mới đang chờ xử lý
-  async findPendingEvents(
-    limit: number,
-  ): Promise<PendingWebhookEvent[]> {
+  async findPendingEvents(limit: number): Promise<RetryablePendingWebhookEvent[]> {
     return this.prisma.webhookEvent.findMany({
       where: {
-        status: WEBHOOK_EVENT_STATUS.RECEIVED,
-
-        eventType:
-          STRIPE_EVENT_TYPE.INVOICE_PAID,
-
-        OR: [
-          {
-            payload: {
-              path: [
-                'data',
-                'object',
-                'billing_reason',
-              ],
-
-              equals: 'subscription_create',
-            },
-          },
-
-          {
-            payload: {
-              path: [
-                'data',
-                'object',
-                'billing_reason',
-              ],
-
-              equals: 'subscription_cycle',
-            },
-          },
-        ],
+        ...buildRetryEligibility(new Date()),
+        eventType: STRIPE_EVENT_TYPE.INVOICE_PAID,
+        AND: [{
+          OR: [
+            { payload: { path: ['data', 'object', 'billing_reason'], equals: 'subscription_create' } },
+            { payload: { path: ['data', 'object', 'billing_reason'], equals: 'subscription_cycle' } },
+          ],
+        }],
       },
-
-      orderBy: [
-        { receivedAt: 'asc' },
-        { id: 'asc' },
-      ],
-
+      orderBy: [{ receivedAt: 'asc' }, { id: 'asc' }],
       take: limit,
-
-      select: {
-        id: true,
-        providerEventId: true,
-        eventType: true,
-        payload: true,
-      },
+      select: { id: true, providerEventId: true, eventType: true, payload: true, attemptCount: true },
     });
   }
 
@@ -72,21 +38,24 @@ export class InvoicePaidRepository
   async processPaidInvoice(
     eventId: string,
     data: PaidInvoiceData,
+    expectedAttemptCount: number,
   ): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
 
       // 2.1. Giành quyền xử lý Event
-      const claimed =
-        await tx.webhookEvent.updateMany({
-          where: {
-            id: eventId,
-            status: WEBHOOK_EVENT_STATUS.RECEIVED,
-            eventType: STRIPE_EVENT_TYPE.INVOICE_PAID,
-          },
-          data: {
-            status: WEBHOOK_EVENT_STATUS.PROCESSING,
-          },
-        });
+      const now = new Date();
+      const claimed = await tx.webhookEvent.updateMany({
+        where: {
+          ...buildRetryClaimWhere(eventId, expectedAttemptCount, now),
+          eventType: STRIPE_EVENT_TYPE.INVOICE_PAID,
+        },
+        data: {
+          status: WEBHOOK_EVENT_STATUS.PROCESSING,
+          attemptCount: { increment: 1 },
+          lastAttemptAt: now,
+          nextRetryAt: null,
+        },
+      });
 
       if (claimed.count !== 1) {
         return false;
@@ -377,23 +346,22 @@ export class InvoicePaidRepository
   }
 
   // 3. Bỏ qua sự kiện không thuộc TaskFlow
-  async ignoreEvent(
-    eventId: string,
-  ): Promise<boolean> {
-    const result =
-      await this.prisma.webhookEvent.updateMany({
-        where: {
-          id: eventId,
-          status: WEBHOOK_EVENT_STATUS.RECEIVED,
-          eventType: STRIPE_EVENT_TYPE.INVOICE_PAID,
-        },
-        data: {
-          status: WEBHOOK_EVENT_STATUS.IGNORED,
-          processedAt: new Date(),
-          errorMessage: null,
-        },
-      });
-
+  async ignoreEvent(eventId: string, expectedAttemptCount: number): Promise<boolean> {
+    const now = new Date();
+    const result = await this.prisma.webhookEvent.updateMany({
+      where: {
+        ...buildRetryClaimWhere(eventId, expectedAttemptCount, now),
+        eventType: STRIPE_EVENT_TYPE.INVOICE_PAID,
+      },
+      data: {
+        status: WEBHOOK_EVENT_STATUS.IGNORED,
+        attemptCount: { increment: 1 },
+        lastAttemptAt: now,
+        nextRetryAt: null,
+        processedAt: now,
+        errorMessage: null,
+      },
+    });
     return result.count === 1;
   }
 
