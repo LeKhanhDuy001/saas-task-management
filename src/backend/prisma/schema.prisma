@@ -28,16 +28,16 @@ model User {
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  ownedWorkspaces Workspace[]       @relation("WorkspaceOwner")
+  ownedWorkspaces Workspace[]           @relation("WorkspaceOwner")
   memberships     WorkspaceMember[]
   authTokens      AuthToken[]
   refreshTokens   RefreshToken[]
   invitationsSent WorkspaceInvitation[] @relation("InvitationSender")
-  createdBoards   Board[]           @relation("BoardCreator")
-  createdCards    Card[]            @relation("CardCreator")
+  createdBoards   Board[]               @relation("BoardCreator")
+  createdCards    Card[]                @relation("CardCreator")
   cardAssignments CardMember[]
   comments        Comment[]
-  uploads         Attachment[]      @relation("AttachmentUploader")
+  uploads         Attachment[]          @relation("AttachmentUploader")
 
   @@map("users")
 }
@@ -51,7 +51,7 @@ model Workspace {
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  owner         User              @relation("WorkspaceOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  owner         User                  @relation("WorkspaceOwner", fields: [ownerId], references: [id], onDelete: Restrict)
   members       WorkspaceMember[]
   invitations   WorkspaceInvitation[]
   boards        Board[]
@@ -67,7 +67,7 @@ model Role {
   description String?  @db.Text
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  members WorkspaceMember[]
+  members     WorkspaceMember[]
   invitations WorkspaceInvitation[]
 
   @@map("roles")
@@ -388,10 +388,14 @@ model WebhookEvent {
   eventType       String    @map("event_type") @db.VarChar(150)
   payload         Json      @db.JsonB
   status          String    @default("received") @db.VarChar(30)
+  attemptCount    Int       @default(0) @map("attempt_count")
+  lastAttemptAt   DateTime? @map("last_attempt_at") @db.Timestamptz(6)
+  nextRetryAt     DateTime? @map("next_retry_at") @db.Timestamptz(6)
   receivedAt      DateTime  @default(now()) @map("received_at") @db.Timestamptz(6)
   processedAt     DateTime? @map("processed_at") @db.Timestamptz(6)
   errorMessage    String?   @map("error_message") @db.Text
 
   @@index([status, receivedAt])
+  @@index([eventType, status, nextRetryAt, receivedAt])
   @@map("webhook_events")
 }
