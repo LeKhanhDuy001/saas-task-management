@@ -6,6 +6,7 @@ import type {
   IWebhookProcessorRepository,
   CheckoutCompletedData,
 } from '../repositories/webhook-processor-repository.interface.js';
+import { WebhookRetryService, } from '../retry/webhook-retry.service.js';
 
 @Injectable()
 export class WebhookProcessorService {
@@ -13,8 +14,12 @@ export class WebhookProcessorService {
 
   constructor(
     @Inject(WEBHOOK_PROCESSOR_REPOSITORY)
-    private readonly repository: IWebhookProcessorRepository,
-  ) {}
+    private readonly repository:
+      IWebhookProcessorRepository,
+
+    private readonly retryService:
+      WebhookRetryService,
+  ) { }
 
   // 1. Xử lý một nhóm Checkout Event
   async processPendingCheckoutEvents(
@@ -32,27 +37,44 @@ export class WebhookProcessorService {
       limit < 1 ||
       limit > 100
     ) {
-      throw new Error('Invalid webhook batch size',);
+      throw new Error('Invalid webhook batch size');
     }
 
-    const events = await this.repository.findPendingCheckoutEvents(limit);
+    const events =
+      await this.repository
+        .findPendingCheckoutEvents(limit);
 
     const result = {
       total: events.length,
+
       processed: 0,
+
       ignored: 0,
+
       skipped: 0,
+
       failed: 0,
     };
 
-    // 2. Xử lý từng Event
     for (const event of events) {
       try {
-        const checkoutData = this.extractCheckoutData(event.payload,);
 
-        // Event không thuộc TaskFlow
-        if (!checkoutData) {
-          const ignored = await this.repository.ignoreCheckoutEvent(event.id);
+        // 1. Xác minh dữ liệu Checkout
+        const data =
+          this.extractCheckoutData(
+            event.payload,
+          );
+
+        // 2. Event không thuộc TaskFlow
+        if (!data) {
+          const ignored =
+            await this.repository
+              .ignoreCheckoutEvent(
+                event.id,
+
+                event.attemptCount,
+              );
+
           if (ignored) {
             result.ignored++;
           } else {
@@ -62,12 +84,15 @@ export class WebhookProcessorService {
           continue;
         }
 
-        // Event thuộc TaskFlow
+        // 3. Thực hiện nghiệp vụ
         const processed =
           await this.repository
             .processCheckoutCompleted(
               event.id,
-              checkoutData,
+
+              data,
+
+              event.attemptCount,
             );
 
         if (processed) {
@@ -77,8 +102,26 @@ export class WebhookProcessorService {
         }
 
       } catch {
-        result.failed++;
-        this.logger.error(`Failed to process Stripe event: ${event.providerEventId}`,);
+
+        // 4. Transaction đã rollback nếu có lỗi
+        this.logger.error(
+          `Failed to process Stripe event: ${event.providerEventId}`,
+        );
+
+        // 5. Ghi nhận Retry độc lập
+        const recorded =
+          await this.retryService.recordFailure({
+            id: event.id,
+
+            attemptCount:
+              event.attemptCount,
+          });
+
+        if (recorded) {
+          result.failed++;
+        } else {
+          result.skipped++;
+        }
       }
     }
 

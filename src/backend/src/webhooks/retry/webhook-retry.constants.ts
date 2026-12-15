@@ -40,3 +40,23 @@ export function buildRetryEligibility(
     ],
   };
 }
+
+export function buildRetryClaimWhere(
+  eventId: string,
+
+  expectedAttemptCount: number,
+
+  now: Date,
+): Prisma.WebhookEventWhereInput {
+  return {
+    ...buildRetryEligibility(now),
+
+    id: eventId,
+
+    attemptCount: {
+      equals: expectedAttemptCount,
+
+      lt: WEBHOOK_RETRY_CONFIG.MAX_ATTEMPTS,
+    },
+  };
+}
