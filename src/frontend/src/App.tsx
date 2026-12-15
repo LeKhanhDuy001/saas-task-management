@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import './App.css'
+import { WorkspaceTasks } from './features/boards/WorkspaceTasks'
+import { TaskBoard } from './features/boards/TaskBoard'
 import { authApi, type User } from './features/auth/api/auth.api'
 import { isMockMode } from './lib/api-client'
 import {
@@ -32,6 +34,7 @@ const initialScreen: AuthScreen =
 
 // BR08-BR20, BR56-BR60: the account UI exposes only the API-authorized tenant actions.
 function App() {
+  const [showTasks, setShowTasks] = useState(false)
   const [user, setUser] = useState<User | null>(null)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [selectedId, setSelectedId] = useState('')
@@ -327,6 +330,7 @@ function App() {
         setWorkspaces([])
         setMembers([])
         setScreen('login')
+        setShowTasks(false)
       }
     })
     void loggedOut
@@ -386,6 +390,11 @@ function App() {
       <div className="workspace-layout">
         <aside className="sidebar">
           <div className="sidebar-heading">WORKSPACES</div>
+          {selectedWorkspace && (
+            <button className="sidebar-create" onClick={() => setShowTasks(!showTasks)}>
+              {showTasks ? 'Cài đặt Workspace' : 'Công việc'}
+            </button>
+          )}
           <div className="workspace-switcher">
             {workspaces.map((workspace) => (
               <button
@@ -401,7 +410,10 @@ function App() {
               </button>
             ))}
           </div>
-          <button className="sidebar-create" onClick={() => document.getElementById('new-workspace-name')?.focus()}>
+          <button className="sidebar-create" onClick={() => {
+            setShowTasks(false)
+            requestAnimationFrame(() => document.getElementById('new-workspace-name')?.focus())
+          }}>
             <span>＋</span> Create workspace
           </button>
           <div className="sidebar-footer">
@@ -410,7 +422,9 @@ function App() {
           </div>
         </aside>
 
-        <section className="main-content">
+        {showTasks && selectedWorkspace ? (
+          isMockMode ? <TaskBoard /> : <WorkspaceTasks key={selectedWorkspace.id} workspace={selectedWorkspace} members={members} userId={user.id} />
+        ) : <section className="main-content">
           <div className="page-heading">
             <div>
               <div className="eyebrow">ACCOUNT & WORKSPACE</div>
@@ -573,7 +587,7 @@ function App() {
             <span>Taskflow · Secure collaboration for every team</span>
             <span>{isMockMode ? 'Demo data is stored in this browser' : 'Connected to your workspace API'}</span>
           </footer>
-        </section>
+        </section>}
       </div>
     </main>
   )

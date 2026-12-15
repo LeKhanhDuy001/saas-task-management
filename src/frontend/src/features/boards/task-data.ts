@@ -1,0 +1,108 @@
+export type Board = {
+  id: string
+  workspaceId: string
+  name: string
+  background?: string | null
+  archived: boolean
+}
+
+type Status = 'todo' | 'doing' | 'review' | 'done'
+
+export type TaskList = {
+  id: string
+  boardId: string
+  name: string
+  status: Status
+}
+
+export type TaskDraft = {
+  id: string
+  listId: string
+  title: string
+  description: string
+  dueDate: string
+  assignee: string
+}
+
+export type TaskCard = TaskDraft & { number: number | string; completed?: boolean; memberIds?: string[] }
+
+export const workspaces = [
+  { id: 'alpha', name: 'Workspace Alpha', canManage: true, people: ['An', 'Minh'] },
+  { id: 'beta', name: 'Workspace Beta', canManage: false, people: ['Linh'] },
+]
+
+export const initialBoards: Board[] = [
+  { id: 'cloud', workspaceId: 'alpha', name: 'Dự án Cloud', archived: false },
+  { id: 'trial', workspaceId: 'alpha', name: 'Dự án thử nghiệm', archived: true },
+  { id: 'marketing', workspaceId: 'beta', name: 'Marketing Beta', archived: false },
+]
+
+const statuses = [
+  { status: 'todo', name: 'Cần làm' },
+  { status: 'doing', name: 'Đang làm' },
+  { status: 'review', name: 'Chờ duyệt' },
+  { status: 'done', name: 'Hoàn thành' },
+] satisfies { status: Status; name: string }[]
+
+export function makeLists(boardId: string): TaskList[] {
+  return statuses.map(({ status, name }) => ({
+    id: `${boardId}-${status}`,
+    boardId,
+    name,
+    status,
+  }))
+}
+
+export const initialLists = initialBoards.flatMap((board) => makeLists(board.id))
+
+export const initialCards: TaskCard[] = [
+  {
+    id: 'vpc',
+    listId: 'cloud-todo',
+    number: 1,
+    title: 'Thiết kế VPC',
+    description: 'Phân chia subnet cho hai Availability Zone.',
+    dueDate: '2026-11-13',
+    assignee: 'An',
+  },
+  {
+    id: 'postgres',
+    listId: 'cloud-doing',
+    number: 2,
+    title: 'Cấu hình PostgreSQL',
+    description: 'Kiểm tra kết nối Prisma và migration.',
+    dueDate: '2026-12-02',
+    assignee: 'Minh',
+  },
+  {
+    id: 'backup',
+    listId: 'cloud-review',
+    number: 3,
+    title: 'Rà soát quy trình sao lưu',
+    description: '',
+    dueDate: '2026-12-09',
+    assignee: '',
+  },
+  {
+    id: 'prototype',
+    listId: 'trial-todo',
+    number: 4,
+    title: 'Phác thảo quy trình tạo công việc',
+    description: 'Ghi nhận yêu cầu cho bản thử nghiệm.',
+    dueDate: '2026-11-13',
+    assignee: '',
+  },
+]
+
+export function formatDueDate(date: string) {
+  const [year, month, day] = date.split('-')
+  return `${day}/${month}/${year}`
+}
+
+export function isOverdue(date: string) {
+  if (!date) return false
+  const today = new Date()
+  const [year, month, day] = date.split('-').map(Number)
+  return new Date(year, month - 1, day) <
+    new Date(today.getFullYear(), today.getMonth(), today.getDate())
+}
