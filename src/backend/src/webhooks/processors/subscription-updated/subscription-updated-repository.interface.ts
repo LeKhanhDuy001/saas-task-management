@@ -1,6 +1,4 @@
-import type {
-  PendingWebhookEvent,
-} from '../../repositories/webhook-processor-repository.interface.js';
+import type { RetryablePendingWebhookEvent } from '../../repositories/webhook-processor-repository.interface.js';
 
 export interface LocalSubscriptionSnapshot {
   id: string;
@@ -11,14 +9,9 @@ export interface LocalSubscriptionSnapshot {
   currentPeriodEnd: Date | null;
   cancelAtPeriodEnd: boolean;
   updatedAt: Date;
-  workspace: {
-    stripeCustomerId: string | null;
-  };
-  plan: {
-    stripePriceId: string | null;
-  };
+  workspace: { stripeCustomerId: string | null };
+  plan: { stripePriceId: string | null };
 }
-
 export interface SubscriptionUpdatedData {
   snapshot: LocalSubscriptionSnapshot;
   status: 'active' | 'past_due' | 'unpaid';
@@ -26,20 +19,8 @@ export interface SubscriptionUpdatedData {
 }
 
 export interface ISubscriptionUpdatedRepository {
-  findPendingEvents(
-    limit: number,
-  ): Promise<PendingWebhookEvent[]>;
-
-  findLocalSubscription(
-    stripeSubscriptionId: string,
-  ): Promise<LocalSubscriptionSnapshot | null>;
-
-  processUpdate(
-    eventId: string,
-    data: SubscriptionUpdatedData,
-  ): Promise<boolean>;
-
-  ignoreEvent(
-    eventId: string,
-  ): Promise<boolean>;
+  findPendingEvents(limit: number): Promise<RetryablePendingWebhookEvent[]>;
+  findLocalSubscription(stripeSubscriptionId: string): Promise<LocalSubscriptionSnapshot | null>;
+  processUpdate(eventId: string, data: SubscriptionUpdatedData, expectedAttemptCount: number): Promise<boolean>;
+  ignoreEvent(eventId: string, expectedAttemptCount: number): Promise<boolean>;
 }
