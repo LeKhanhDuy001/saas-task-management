@@ -11,6 +11,8 @@ import type { TestingModule } from '@nestjs/testing';
 import { STRIPE_CLIENT } from './stripe.constants.js';
 import { StripeModule } from './stripe.module.js';
 import { StripeService } from './stripe.service.js';
+import Stripe from 'stripe';
+import { createHmac } from 'node:crypto';
 
 describe('StripeService', () => {
   let service: StripeService;
@@ -20,9 +22,15 @@ describe('StripeService', () => {
 
   const createCheckoutSessionMock = vi.fn();
 
+  const retrieveInvoiceMock = vi.fn();
+
+  const retrieveSubscriptionMock = vi.fn();
+
   beforeEach(async () => {
     retrievePriceMock.mockReset();
     createCheckoutSessionMock.mockReset();
+    retrieveInvoiceMock.mockReset();
+    retrieveSubscriptionMock.mockReset();
 
     moduleRef = await Test.createTestingModule({
       imports: [StripeModule],
@@ -37,6 +45,13 @@ describe('StripeService', () => {
           sessions: {
             create: createCheckoutSessionMock,
           },
+        },
+        invoices: {
+          retrieve: retrieveInvoiceMock,
+        },
+
+        subscriptions: {
+          retrieve: retrieveSubscriptionMock,
         },
       })
       .compile();
@@ -174,5 +189,119 @@ describe('StripeService', () => {
         idempotencyKey: 'checkout-attempt-2',
       }),
     ).rejects.toThrow('Checkout session failed');
+  });
+
+  it('should retrieve invoice and subscription', async () => {
+    const invoice = {
+      id: 'in_test_123',
+      status: 'paid',
+    };
+
+    const subscription = {
+      id: 'sub_test_123',
+      status: 'active',
+    };
+
+    retrieveInvoiceMock.mockResolvedValue(
+      invoice,
+    );
+
+    retrieveSubscriptionMock.mockResolvedValue(
+      subscription,
+    );
+
+    expect(
+      await service.retrieveInvoice(
+        'in_test_123',
+      ),
+    ).toEqual(invoice);
+
+    expect(
+      await service.retrieveSubscription(
+        'sub_test_123',
+      ),
+    ).toEqual(subscription);
+
+    expect(
+      retrieveInvoiceMock,
+    ).toHaveBeenCalledWith(
+      'in_test_123',
+    );
+
+    expect(
+      retrieveSubscriptionMock,
+    ).toHaveBeenCalledWith(
+      'sub_test_123',
+    );
+  });
+});
+
+describe('StripeService webhook verification', () => {
+  const stripe = new Stripe('sk_test_unit_only',);
+  const service = new StripeService(stripe,);
+  const signingSecret = 'whsec_unit_test_secret';
+  const mockEvent = {
+    id: 'evt_test_signature',
+    object: 'event',
+    type: 'checkout.session.completed',
+    livemode: false,
+    created: Math.floor(Date.now() / 1000,),
+    data: {
+      object: {
+        id: 'cs_test_123',
+      },
+    },
+  };
+  const payload = JSON.stringify(mockEvent,);
+
+  function createSignature(
+    body: string,
+  ): string {
+    const timestamp = Math.floor(Date.now() / 1000,);
+    const signature = createHmac(
+      'sha256',
+      signingSecret,
+    )
+      .update(`${timestamp}:${body}`.replace(
+        `${timestamp}:`,
+        `${timestamp}.`,
+      ))
+      .digest('hex');
+
+    return `t=${timestamp},v1=${signature}`;
+  }
+
+  // TEST 6
+  it('should verify a valid webhook signature', () => {
+    const signature = createSignature(payload,);
+
+    const event =
+      service.constructWebhookEvent(
+        Buffer.from(payload),
+        signature,
+        signingSecret,
+      );
+
+    expect(event.id).toBe('evt_test_signature',);
+    expect(event.type).toBe('checkout.session.completed',);
+  });
+
+  // TEST 7
+  it('should reject a modified webhook payload', () => {
+    const signature = createSignature(payload,);
+
+    const modifiedPayload =
+      JSON.stringify({
+        ...mockEvent,
+        id: 'evt_modified',
+      });
+
+    expect(() =>
+      service.constructWebhookEvent(
+        Buffer.from(modifiedPayload),
+        signature,
+        signingSecret,
+      ),
+    ).toThrow();
   });
 });

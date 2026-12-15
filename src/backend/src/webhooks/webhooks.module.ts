@@ -8,13 +8,16 @@ import { WebhooksController } from './webhooks.controller.js';
 import { WEBHOOK_PROCESSOR_REPOSITORY } from './processors/webhook-processor.constants.js';
 import { WebhookProcessorRepository } from './repositories/webhook-processor.repository.js';
 import { WebhookProcessorService } from './processors/webhook-processor.service.js';
+import { INVOICE_PAID_REPOSITORY } from './processors/invoice-paid/invoice-paid.constants.js';
+import { InvoicePaidRepository } from './processors/invoice-paid/invoice-paid.repository.js';
+import { InvoicePaidService } from './processors/invoice-paid/invoice-paid.service.js';
 
 @Module({
   imports: [
     PrismaModule,
     StripeModule,
   ],
-  
+
   controllers: [
     WebhooksController,
   ],
@@ -22,6 +25,7 @@ import { WebhookProcessorService } from './processors/webhook-processor.service.
   providers: [
     WebhooksService,
     WebhookProcessorService,
+    InvoicePaidService,
     {
       provide: WEBHOOK_REPOSITORY,
       useClass: WebhookRepository,
@@ -30,11 +34,16 @@ import { WebhookProcessorService } from './processors/webhook-processor.service.
       provide: WEBHOOK_PROCESSOR_REPOSITORY,
       useClass: WebhookProcessorRepository,
     },
+    {
+      provide: INVOICE_PAID_REPOSITORY,
+      useClass: InvoicePaidRepository,
+    },
   ],
 
   exports: [
     WebhooksService,
     WebhookProcessorService,
+    InvoicePaidService,
   ],
 })
-export class WebhooksModule {}
+export class WebhooksModule { }

@@ -57,4 +57,32 @@ export class StripeService {
       sessionId,
     );
   }
+
+  constructWebhookEvent(
+    rawBody: Buffer,
+    signature: string,
+    signingSecret: string,
+  ): Stripe.Event {
+    return this.stripe.webhooks.constructEvent(
+      rawBody,
+      signature,
+      signingSecret,
+    );
+  }
+
+  async retrieveInvoice(
+    invoiceId: string,
+  ): Promise<Stripe.Invoice> {
+    return this.stripe.invoices.retrieve(
+      invoiceId,
+    );
+  }
+
+  async retrieveSubscription(
+    subscriptionId: string,
+  ): Promise<Stripe.Subscription> {
+    return this.stripe.subscriptions.retrieve(
+      subscriptionId,
+    );
+  }
 }
