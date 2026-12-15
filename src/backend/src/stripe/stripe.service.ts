@@ -93,4 +93,22 @@ export class StripeService {
       limit: 100,
     });
   }
+
+  retrievePortalConfiguration(configurationId: string) {
+    return this.stripe.billingPortal.configurations.retrieve(
+      configurationId,
+    );
+  }
+
+  createPortalSession(
+    customerId: string,
+    configurationId: string,
+    returnUrl: string,
+  ) {
+    return this.stripe.billingPortal.sessions.create({
+      customer: customerId,
+      configuration: configurationId,
+      return_url: returnUrl,
+    });
+  }
 }
