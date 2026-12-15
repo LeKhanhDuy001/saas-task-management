@@ -24,6 +24,8 @@ import { WebhookWorkerService, } from './workers/webhook-worker.service.js';
 import { WEBHOOK_RETRY_REPOSITORY, } from './retry/webhook-retry.constants.js';
 import { WebhookRetryRepository, } from './retry/webhook-retry.repository.js';
 import { WebhookRetryService, } from './retry/webhook-retry.service.js';
+import { WebhookWorkerLockService } from './workers/webhook-worker-lock.service.js';
+import { WebhookWorkerSchedulerService } from './workers/webhook-worker-scheduler.service.js';
 
 @Module({
   imports: [
@@ -44,6 +46,8 @@ import { WebhookRetryService, } from './retry/webhook-retry.service.js';
     SubscriptionCancellationService,
     WebhookWorkerService,
     WebhookRetryService,
+    WebhookWorkerLockService,
+    WebhookWorkerSchedulerService,
     {
       provide: WEBHOOK_REPOSITORY,
       useClass: WebhookRepository,
@@ -87,6 +91,7 @@ import { WebhookRetryService, } from './retry/webhook-retry.service.js';
     SubscriptionCancellationService,
     WebhookWorkerService,
     WebhookRetryService,
+    WebhookWorkerSchedulerService,
   ],
 })
 export class WebhooksModule { }

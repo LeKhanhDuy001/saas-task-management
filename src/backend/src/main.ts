@@ -1,12 +1,13 @@
 import 'dotenv/config';
-import { ValidationPipe } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 import { HttpExceptionFilter } from './common/http-exception.filter.js';
+import { WebhookWorkerSchedulerService } from './webhooks/workers/webhook-worker-scheduler.service.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {rawBody: true,});
+  const app = await NestFactory.create(AppModule, { rawBody: true, });
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -48,6 +49,43 @@ async function bootstrap() {
     Number(process.env.PORT ?? 3000),
     '0.0.0.0',
   );
+
+  const scheduler = app.get(
+    WebhookWorkerSchedulerService,
+  );
+
+  const shutdownLogger = new Logger('Bootstrap');
+
+  let shuttingDown = false;
+
+  const shutdown = async (): Promise<void> => {
+    if (shuttingDown) return;
+
+    shuttingDown = true;
+
+    try {
+      await scheduler.stop();
+      await app.close();
+    } catch {
+      shutdownLogger.error('Graceful shutdown failed');
+      process.exitCode = 1;
+    }
+  };
+
+  try {
+    scheduler.start();
+  } catch (error) {
+    await app.close();
+    throw error;
+  }
+
+  process.once('SIGINT', () => {
+    void shutdown();
+  });
+
+  process.once('SIGTERM', () => {
+    void shutdown();
+  });
 }
 
 await bootstrap();
