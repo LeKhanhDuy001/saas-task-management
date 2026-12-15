@@ -14,6 +14,13 @@ import { InvoicePaidService } from './processors/invoice-paid/invoice-paid.servi
 import { INVOICE_PAYMENT_FAILED_REPOSITORY, } from './processors/invoice-payment-failed/invoice-payment-failed.constants.js';
 import { InvoicePaymentFailedRepository, } from './processors/invoice-payment-failed/invoice-payment-failed.repository.js';
 import { InvoicePaymentFailedService, } from './processors/invoice-payment-failed/invoice-payment-failed.service.js';
+import { SUBSCRIPTION_UPDATED_REPOSITORY, } from './processors/subscription-updated/subscription-updated.constants.js';
+import { SubscriptionUpdatedRepository, } from './processors/subscription-updated/subscription-updated.repository.js';
+import { SubscriptionUpdatedService, } from './processors/subscription-updated/subscription-updated.service.js';
+import { SUBSCRIPTION_CANCELLATION_REPOSITORY, } from './processors/subscription-cancellation/subscription-cancellation.constants.js';
+import { SubscriptionCancellationRepository, } from './processors/subscription-cancellation/subscription-cancellation.repository.js';
+import { SubscriptionCancellationService, } from './processors/subscription-cancellation/subscription-cancellation.service.js';
+import { WebhookWorkerService, } from './workers/webhook-worker.service.js';
 
 @Module({
   imports: [
@@ -30,6 +37,9 @@ import { InvoicePaymentFailedService, } from './processors/invoice-payment-faile
     WebhookProcessorService,
     InvoicePaidService,
     InvoicePaymentFailedService,
+    SubscriptionUpdatedService,
+    SubscriptionCancellationService,
+    WebhookWorkerService,
     {
       provide: WEBHOOK_REPOSITORY,
       useClass: WebhookRepository,
@@ -50,6 +60,14 @@ import { InvoicePaymentFailedService, } from './processors/invoice-payment-faile
       provide: INVOICE_PAYMENT_FAILED_REPOSITORY,
       useClass: InvoicePaymentFailedRepository,
     },
+    {
+      provide: SUBSCRIPTION_UPDATED_REPOSITORY,
+      useClass: SubscriptionUpdatedRepository,
+    },
+    {
+      provide: SUBSCRIPTION_CANCELLATION_REPOSITORY,
+      useClass: SubscriptionCancellationRepository,
+    },
   ],
 
   exports: [
@@ -57,6 +75,9 @@ import { InvoicePaymentFailedService, } from './processors/invoice-payment-faile
     WebhookProcessorService,
     InvoicePaidService,
     InvoicePaymentFailedService,
+    SubscriptionUpdatedService,
+    SubscriptionCancellationService,
+    WebhookWorkerService,
   ],
 })
 export class WebhooksModule { }
