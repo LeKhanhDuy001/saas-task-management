@@ -173,6 +173,13 @@ export class InvoicePaidService {
     if (typeof subscription.cancel_at_period_end !== 'boolean') {
       throw new Error('Invalid subscription cancellation flag');
     }
+
+    const cancelAtPeriodEnd =
+      subscription.cancel_at_period_end === true ||
+      (typeof subscription.cancel_at === 'number' &&
+        Number.isSafeInteger(subscription.cancel_at) &&
+        subscription.cancel_at > 0 &&
+        subscription.cancel_at === item.current_period_end);
     return {
       workspaceId,
       planId,
@@ -189,7 +196,7 @@ export class InvoicePaidService {
       periodStart,
       periodEnd,
       issuedAt: this.toDate(invoice.created),
-      cancelAtPeriodEnd: subscription.cancel_at_period_end,
+      cancelAtPeriodEnd,
     };
   }
 }

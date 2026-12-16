@@ -38,7 +38,7 @@ describe('InvoicePaidService', () => {
   };
   const mockSubscription = {
     id: 'sub_test_123', object: 'subscription', livemode: false, status: 'active',
-    latest_invoice: 'in_test_123', customer: 'cus_test_123', metadata: { workspaceId, planId }, cancel_at_period_end: false,
+    latest_invoice: 'in_test_123', customer: 'cus_test_123', metadata: { workspaceId, planId }, cancel_at_period_end: false, cancel_at: null,
     items: {
       has_more: false,
       data: [{
@@ -89,6 +89,55 @@ describe('InvoicePaidService', () => {
     expect(repositoryMock.processPaidInvoice).toHaveBeenCalledWith('event-1', expectedData, 0);
     expect(retryMock.recordFailure).not.toHaveBeenCalled();
     expect(result).toEqual({ total: 1, processed: 1, ignored: 0, skipped: 0, failed: 0 });
+  });
+
+  it('should preserve scheduled cancellation in flexible billing mode for initial invoices', async () => {
+    stripeMock.retrieveSubscription.mockResolvedValue({
+      ...mockSubscription,
+      cancel_at_period_end: false,
+      cancel_at: end,
+    });
+    expect((await service.processPendingEvents()).processed).toBe(1);
+    expect(repositoryMock.processPaidInvoice).toHaveBeenCalledWith(
+      'event-1', { ...expectedData, cancelAtPeriodEnd: true }, 0,
+    );
+    expect(retryMock.recordFailure).not.toHaveBeenCalled();
+  });
+
+  it('should preserve scheduled cancellation in flexible billing mode for renewal invoices', async () => {
+    stripeMock.retrieveInvoice.mockResolvedValue({ ...mockInvoice, billing_reason: 'subscription_cycle' });
+    stripeMock.retrieveSubscription.mockResolvedValue({
+      ...mockSubscription,
+      cancel_at_period_end: false,
+      cancel_at: end,
+    });
+    expect((await service.processPendingEvents()).processed).toBe(1);
+    expect(repositoryMock.processPaidInvoice).toHaveBeenCalledWith(
+      'event-1', { ...expectedData, billingReason: 'subscription_cycle', cancelAtPeriodEnd: true }, 0,
+    );
+    expect(retryMock.recordFailure).not.toHaveBeenCalled();
+  });
+
+  it('should not mistake a different cancellation date for cancellation at period end', async () => {
+    stripeMock.retrieveSubscription.mockResolvedValue({
+      ...mockSubscription,
+      cancel_at_period_end: false,
+      cancel_at: end + 86_400,
+    });
+    expect((await service.processPendingEvents()).processed).toBe(1);
+    expect(repositoryMock.processPaidInvoice).toHaveBeenCalledWith('event-1', expectedData, 0);
+  });
+
+  it('should preserve the traditional cancellation at period end flag', async () => {
+    stripeMock.retrieveSubscription.mockResolvedValue({
+      ...mockSubscription,
+      cancel_at_period_end: true,
+      cancel_at: null,
+    });
+    expect((await service.processPendingEvents()).processed).toBe(1);
+    expect(repositoryMock.processPaidInvoice).toHaveBeenCalledWith(
+      'event-1', { ...expectedData, cancelAtPeriodEnd: true }, 0,
+    );
   });
 
   it('should ignore unrelated subscriptions', async () => {
