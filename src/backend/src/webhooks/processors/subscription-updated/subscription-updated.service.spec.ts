@@ -21,8 +21,8 @@ describe('SubscriptionUpdatedService', () => {
   };
   const mockSubscription = {
     id: 'sub_test_123', object: 'subscription', livemode: false, status: 'active', customer: 'cus_test_123',
-    cancel_at_period_end: true, metadata: { workspaceId, planId },
-    items: { has_more: false, data: [{ quantity: 1, price: { id: 'price_test_pro' } }] },
+    cancel_at_period_end: true, cancel_at: null, metadata: { workspaceId, planId },
+    items: { has_more: false, data: [{ quantity: 1, price: { id: 'price_test_pro' }, current_period_end: localSnapshot.currentPeriodEnd.getTime() / 1000 }] },
   };
   const mockEvent = { id: 'event-1', providerEventId: 'evt_test_123', eventType: 'customer.subscription.updated', attemptCount: 0,
     payload: { livemode: false, type: 'customer.subscription.updated', data: { object: { id: 'sub_test_123' } } } };
@@ -65,6 +65,53 @@ describe('SubscriptionUpdatedService', () => {
     expect((await service.processPendingEvents()).processed).toBe(1);
     expect(repositoryMock.processUpdate).toHaveBeenCalledWith('event-1', expect.objectContaining({ status: 'active', cancelAtPeriodEnd: false }), 0);
   });
+  it('should synchronize flexible billing cancellation at item period end', async () => {
+    stripeMock.retrieveSubscription.mockResolvedValue({
+      ...mockSubscription,
+      billing_mode: { type: 'flexible' },
+      cancel_at_period_end: false,
+      cancel_at: localSnapshot.currentPeriodEnd.getTime() / 1000,
+    });
+    expect((await service.processPendingEvents()).processed).toBe(1);
+    expect(repositoryMock.processUpdate).toHaveBeenCalledWith(
+      'event-1',
+      { snapshot: localSnapshot, status: 'active', cancelAtPeriodEnd: true },
+      0,
+    );
+    expect(retryMock.recordFailure).not.toHaveBeenCalled();
+  });
+
+  it('should not classify a different cancellation date as period-end cancellation', async () => {
+    stripeMock.retrieveSubscription.mockResolvedValue({
+      ...mockSubscription,
+      cancel_at_period_end: false,
+      cancel_at: localSnapshot.currentPeriodEnd.getTime() / 1000 + 86400,
+    });
+    expect((await service.processPendingEvents()).processed).toBe(1);
+    expect(repositoryMock.processUpdate).toHaveBeenCalledWith(
+      'event-1',
+      expect.objectContaining({ status: 'active', cancelAtPeriodEnd: false }),
+      0,
+    );
+  });
+
+  it('should clear the local cancellation flag when flexible cancellation is removed', async () => {
+    const scheduledSnapshot = { ...localSnapshot, cancelAtPeriodEnd: true };
+    repositoryMock.findLocalSubscription.mockResolvedValue(scheduledSnapshot);
+    stripeMock.retrieveSubscription.mockResolvedValue({
+      ...mockSubscription,
+      billing_mode: { type: 'flexible' },
+      cancel_at_period_end: false,
+      cancel_at: null,
+    });
+    expect((await service.processPendingEvents()).processed).toBe(1);
+    expect(repositoryMock.processUpdate).toHaveBeenCalledWith(
+      'event-1',
+      { snapshot: scheduledSnapshot, status: 'active', cancelAtPeriodEnd: false },
+      0,
+    );
+  });
+
   it.each(['past_due', 'unpaid'])('should synchronize %s subscriptions', async (status) => {
     stripeMock.retrieveSubscription.mockResolvedValue({ ...mockSubscription, status });
     expect((await service.processPendingEvents()).processed).toBe(1);

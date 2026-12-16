@@ -95,6 +95,15 @@ export class SubscriptionUpdatedService {
     if (remote.status === 'unpaid') status = 'unpaid';
     if (remote.status === 'past_due' && local.status !== 'unpaid') status = 'past_due';
     // Only InvoicePaid may restore active status or extend the paid period.
-    return { snapshot: local, status, cancelAtPeriodEnd: remote.cancel_at_period_end };
+    const cancelAtPeriodEnd =
+      remote.cancel_at_period_end === true ||
+      (
+        typeof remote.cancel_at === 'number' &&
+        Number.isSafeInteger(remote.cancel_at) &&
+        remote.cancel_at > 0 &&
+        remote.cancel_at === item?.current_period_end
+      );
+
+    return { snapshot: local, status, cancelAtPeriodEnd };
   }
 }
