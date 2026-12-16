@@ -3,21 +3,30 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
-  Req,
   UseGuards,
 } from '@nestjs/common';
+
+import {
+  ApiBearerAuth,
+  ApiTags,
+} from '@nestjs/swagger';
+
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard.js';
+
+import { CurrentUser } from '../common/current-user.decorator.js';
+
+import type { AuthenticatedUser } from '../common/authenticated-user.js';
+
 import { SubscriptionsService } from './subscriptions.service.js';
-import { SubscriptionAuthPendingGuard,} from './guards/subscription-auth-pending.guard.js';
-import type { SubscriptionResponseDto,} from './dto/subscription-response.dto.js';
 
-interface AuthenticatedRequest {
-  user?: {
-    sub: string;
-  };
-}
+import type {
+  SubscriptionResponseDto,
+} from './dto/subscription-response.dto.js';
 
+@ApiTags('Subscriptions')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
 @Controller('api/v1/workspaces/:workspaceId/subscription')
-@UseGuards(SubscriptionAuthPendingGuard)
 export class SubscriptionsController {
   constructor(
     private readonly subscriptionsService:
@@ -29,12 +38,12 @@ export class SubscriptionsController {
     @Param('workspaceId', ParseUUIDPipe)
     workspaceId: string,
 
-    @Req()
-    request: AuthenticatedRequest,
+    @CurrentUser()
+    user: AuthenticatedUser,
   ): Promise<SubscriptionResponseDto> {
     return this.subscriptionsService.findCurrent(
       workspaceId,
-      request.user?.sub,
+      user.id,
     );
   }
 }

@@ -2,7 +2,7 @@ import { Test } from '@nestjs/testing';
 import { vi } from 'vitest';
 import { SubscriptionsController } from './subscriptions.controller.js';
 import { SubscriptionsService } from './subscriptions.service.js';
-import {SubscriptionAuthPendingGuard,} from './guards/subscription-auth-pending.guard.js';
+import { SubscriptionAuthPendingGuard, } from './guards/subscription-auth-pending.guard.js';
 
 describe('SubscriptionsController', () => {
   let controller: SubscriptionsController;
@@ -30,7 +30,7 @@ describe('SubscriptionsController', () => {
     controller = module.get(SubscriptionsController,);
   });
 
-  it('should be defined', () => {expect(controller).toBeDefined();});
+  it('should be defined', () => { expect(controller).toBeDefined(); });
 
   it('should forward workspace and user IDs', async () => {
     const data = {
@@ -45,9 +45,9 @@ describe('SubscriptionsController', () => {
       await controller.findCurrent(
         'workspace-01',
         {
-          user: {
-            sub: 'user-01',
-          },
+          id: 'user-01',
+          email: 'test@example.com',
+          isVerified: true,
         },
       ),
     ).toEqual(data);
