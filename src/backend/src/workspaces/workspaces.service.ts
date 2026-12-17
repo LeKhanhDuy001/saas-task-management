@@ -23,7 +23,7 @@ export class WorkspacesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly mailer: AuthMailerService,
-    @Inject(ENTITLEMENT_PORT) private readonly entitlements: EntitlementPort,
+    @Inject(ENTITLEMENT_PORT) private readonly entitlements: Pick<EntitlementPort, 'getMemberLimit'>,
   ) {}
 
   // BR12-BR14, BR56: the authenticated user's memberships define visible tenants.

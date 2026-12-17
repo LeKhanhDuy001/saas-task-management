@@ -7,4 +7,12 @@ export interface EntitlementPort {
     workspaceId: string,
     transaction?: Pick<Prisma.TransactionClient, 'subscription'>,
   ): Promise<number>;
+
+  getTaskLimits(
+    workspaceId: string,
+    transaction?: Pick<Prisma.TransactionClient, 'subscription'>,
+  ): Promise<{
+    maxBoards: number;
+    maxStorageMb: number;
+  }>;
 }

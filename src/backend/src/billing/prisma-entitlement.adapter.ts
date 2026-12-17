@@ -3,138 +3,162 @@ import {
   InternalServerErrorException,
 } from '@nestjs/common';
 
-import type {
-  Prisma,
-} from '../generated/prisma/client.js';
+import type { Prisma } from '../generated/prisma/client.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import type { EntitlementPort } from './entitlement.port.js';
 
-import { PrismaService } from
-  '../prisma/prisma.service.js';
+type SubscriptionTransaction = Pick<
+  Prisma.TransactionClient,
+  'subscription'
+>;
 
-import type {
-  EntitlementPort,
-} from './entitlement.port.js';
+type TaskLimits = {
+  maxBoards: number;
+  maxStorageMb: number;
+};
 
 @Injectable()
-export class PrismaEntitlementAdapter
-  implements EntitlementPort {
-  constructor(
-    private readonly prisma: PrismaService,
-  ) { }
+export class PrismaEntitlementAdapter implements EntitlementPort {
+  constructor(private readonly prisma: PrismaService) {}
 
   async getMemberLimit(
     workspaceId: string,
-
-    transaction: Pick<
-      Prisma.TransactionClient,
-      'subscription'
-    > = this.prisma,
+    transaction: SubscriptionTransaction = this.prisma,
   ): Promise<number> {
+    const plan = await this.getEffectivePlan<{
+      maxMembers: number;
+    }>(
+      workspaceId,
+      (where) =>
+        transaction.subscription.findMany({
+          where,
+          select: {
+            plan: {
+              select: { maxMembers: true },
+            },
+          },
+          take: 2,
+        }),
+      (where) =>
+        transaction.subscription.findFirst({
+          where,
+          select: {
+            plan: {
+              select: { maxMembers: true },
+            },
+          },
+          orderBy: [
+            { createdAt: 'desc' },
+            { id: 'desc' },
+          ],
+        }),
+    );
 
+    return plan.maxMembers;
+  }
+
+  async getTaskLimits(
+    workspaceId: string,
+    transaction: SubscriptionTransaction = this.prisma,
+  ): Promise<TaskLimits> {
+    return this.getEffectivePlan<TaskLimits>(
+      workspaceId,
+      (where) =>
+        transaction.subscription.findMany({
+          where,
+          select: {
+            plan: {
+              select: {
+                maxBoards: true,
+                maxStorageMb: true,
+              },
+            },
+          },
+          take: 2,
+        }),
+      (where) =>
+        transaction.subscription.findFirst({
+          where,
+          select: {
+            plan: {
+              select: {
+                maxBoards: true,
+                maxStorageMb: true,
+              },
+            },
+          },
+          orderBy: [
+            { createdAt: 'desc' },
+            { id: 'desc' },
+          ],
+        }),
+    );
+  }
+
+  private async getEffectivePlan<T>(
+    workspaceId: string,
+    findPaidSubscriptions: (
+      where: Prisma.SubscriptionWhereInput,
+    ) => Promise<{ plan: T }[]>,
+    findFreeSubscription: (
+      where: Prisma.SubscriptionWhereInput,
+    ) => Promise<{ plan: T } | null>,
+  ): Promise<T> {
     const now = new Date();
 
-    // 1. Tìm Subscription Pro đã thanh toán
-    const paidSubscriptions =
-      await transaction.subscription.findMany({
-        where: {
-          workspaceId,
-
-          status: {
-            in: ['active', 'past_due'],
-          },
-
-          stripeSubscriptionId: {
-            not: null,
-          },
-
-          currentPeriodStart: {
-            lte: now,
-          },
-
-          currentPeriodEnd: {
-            gt: now,
-          },
-
-          plan: {
-            name: 'Pro',
-
-            billingCycle: 'monthly',
-
-            stripePriceId: {
-              not: null,
-            },
-          },
+    const paidSubscriptions = await findPaidSubscriptions({
+      workspaceId,
+      status: {
+        in: ['active', 'past_due'],
+      },
+      stripeSubscriptionId: {
+        not: null,
+      },
+      currentPeriodStart: {
+        lte: now,
+      },
+      currentPeriodEnd: {
+        gt: now,
+      },
+      plan: {
+        name: 'Pro',
+        billingCycle: 'monthly',
+        stripePriceId: {
+          not: null,
         },
+      },
+    });
 
-        select: {
-          plan: {
-            select: {
-              maxMembers: true,
-            },
-          },
-        },
-
-        take: 2,
-      });
-
-    // 2. Phát hiện nhiều Subscription Pro hiệu lực
     if (paidSubscriptions.length > 1) {
       throw new InternalServerErrorException(
         'Workspace has multiple effective paid subscriptions',
       );
     }
 
-    const paidSubscription =
-      paidSubscriptions[0];
+    const paidSubscription = paidSubscriptions[0];
 
-    // 3. Trả giới hạn Pro
     if (paidSubscription) {
-      return paidSubscription.plan.maxMembers;
+      return paidSubscription.plan;
     }
 
-    // 4. Không có Pro hợp lệ:
-    // tìm cấu hình Free từ lịch sử Workspace
-    const freeSubscription =
-      await transaction.subscription.findFirst({
-        where: {
-          workspaceId,
+    const freeSubscription = await findFreeSubscription({
+      workspaceId,
+      stripeSubscriptionId: null,
+      plan: {
+        name: 'Free',
+        billingCycle: 'monthly',
+        price: 0,
+        isActive: true,
+        stripePriceId: null,
+      },
+    });
 
-          stripeSubscriptionId: null,
-
-          plan: {
-            name: 'Free',
-
-            billingCycle: 'monthly',
-
-            price: 0,
-
-            isActive: true,
-
-            stripePriceId: null,
-          },
-        },
-
-        select: {
-          plan: {
-            select: {
-              maxMembers: true,
-            },
-          },
-        },
-
-        orderBy: [
-          { createdAt: 'desc' },
-          { id: 'desc' },
-        ],
-      });
-
-    // 5. Kiểm tra cấu hình Free
     if (!freeSubscription) {
       throw new InternalServerErrorException(
         'Workspace has no valid free plan configuration',
       );
     }
 
-    // 6. Trả giới hạn Free
-    return freeSubscription.plan.maxMembers;
+    return freeSubscription.plan;
   }
 }
