@@ -65,10 +65,6 @@ import { WebhookWorkerSchedulerService } from './workers/webhook-worker-schedule
       useClass: InvoicePaymentFailedRepository,
     },
     {
-      provide: INVOICE_PAYMENT_FAILED_REPOSITORY,
-      useClass: InvoicePaymentFailedRepository,
-    },
-    {
       provide: SUBSCRIPTION_UPDATED_REPOSITORY,
       useClass: SubscriptionUpdatedRepository,
     },
