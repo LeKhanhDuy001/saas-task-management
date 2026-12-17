@@ -133,6 +133,7 @@ export class WorkspacesController {
   }
 }
 
+@ApiBearerAuth()
 @Controller('api/v1/invitations')
 @UseGuards(JwtAuthGuard)
 export class WorkspaceInvitationsController {
