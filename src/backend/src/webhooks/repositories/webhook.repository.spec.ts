@@ -88,7 +88,7 @@ describe('WebhookRepository', () => {
 
   // TEST 3
   it('should ignore duplicate webhook events', async () => {
-    prismaMock.webhookEvent.createMany.mockResolvedValue({count: 0,});
+    prismaMock.webhookEvent.createMany.mockResolvedValue({ count: 0, });
 
     const result = await repository.saveReceivedEvent(event,);
 
@@ -108,4 +108,108 @@ describe('WebhookRepository', () => {
       'Database unavailable',
     );
   });
+
+
+  // TEST 5: All supported event types remain received.
+  it.each([
+    'checkout.session.completed',
+    'invoice.paid',
+    'invoice.payment_failed',
+    'customer.subscription.updated',
+    'customer.subscription.deleted',
+  ])('should queue supported event %s', async (eventType) => {
+    prismaMock.webhookEvent.createMany
+      .mockResolvedValue({ count: 1 });
+
+    const supportedEvent = {
+      ...event,
+      eventType,
+      payload: {
+        ...event.payload,
+        type: eventType,
+      },
+    };
+
+    const result =
+      await repository.saveReceivedEvent(
+        supportedEvent,
+      );
+
+    expect(
+      prismaMock.webhookEvent.createMany,
+    ).toHaveBeenCalledWith({
+      data: [
+        {
+          ...supportedEvent,
+          status: 'received',
+        },
+      ],
+      skipDuplicates: true,
+    });
+
+    expect(result).toBe(true);
+  });
+
+  // TEST 6: Unsupported events are stored as ignored.
+  it.each([
+    'billing_portal.session.created',
+    'checkout.session.expired',
+    'customer.subscription.created',
+    'payment_intent.created',
+  ])('should ignore unsupported event %s', async (eventType) => {
+    prismaMock.webhookEvent.createMany
+      .mockResolvedValue({ count: 1 });
+
+    const unsupportedEvent = {
+      ...event,
+      eventType,
+      payload: {
+        ...event.payload,
+        type: eventType,
+      },
+    };
+
+    const result =
+      await repository.saveReceivedEvent(
+        unsupportedEvent,
+      );
+
+    expect(
+      prismaMock.webhookEvent.createMany,
+    ).toHaveBeenCalledWith({
+      data: [
+        {
+          ...unsupportedEvent,
+          status: 'ignored',
+          processedAt: expect.any(Date),
+        },
+      ],
+      skipDuplicates: true,
+    });
+
+    expect(result).toBe(true);
+  });
+
+  // TEST 7: Duplicate unsupported events remain idempotent.
+  it('should acknowledge duplicate unsupported events', async () => {
+    prismaMock.webhookEvent.createMany
+      .mockResolvedValue({ count: 0 });
+
+    const result =
+      await repository.saveReceivedEvent({
+        ...event,
+        eventType: 'billing_portal.session.created',
+        payload: {
+          ...event.payload,
+          type: 'billing_portal.session.created',
+        },
+      });
+
+    expect(
+      prismaMock.webhookEvent.createMany,
+    ).toHaveBeenCalledTimes(1);
+
+    expect(result).toBe(false);
+  });
+
 });
