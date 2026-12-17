@@ -20,8 +20,8 @@ describe.skipIf(process.env.TV2_TEST_LOCAL !== '1')('Task API on local PostgreSQ
 
   beforeAll(async () => {
     const url = new URL(process.env.DATABASE_URL ?? '');
-    if (url.hostname !== '127.0.0.1' || url.pathname !== '/saas_task') {
-      throw new Error('TV2 fixture tests require the local Compose database');
+    if (url.hostname !== '127.0.0.1' || url.port !== '55433' || url.pathname !== '/saas_task_e2e') {
+      throw new Error('TV2 fixture tests require the isolated E2E database');
     }
     const testing = await Test.createTestingModule({ imports: [TaskManagementModule] }).compile();
     app = testing.createNestApplication();
@@ -29,7 +29,8 @@ describe.skipIf(process.env.TV2_TEST_LOCAL !== '1')('Task API on local PostgreSQ
     prisma = app.get(PrismaService);
     await prisma.$transaction(async (tx) => {
       await tx.plan.create({ data: {
-        id: planId, name: planId, billingCycle: 'monthly', price: 0,
+        id: planId, name: 'Free', billingCycle: 'monthly', price: 0,
+        isActive: true, stripePriceId: null,
         maxMembers: 3, maxBoards: 2, maxStorageMb: 1, features: {},
       } });
       const role = await tx.role.upsert({ where: { name: 'Owner' }, create: { name: 'Owner' }, update: {} });

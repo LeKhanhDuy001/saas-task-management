@@ -1,0 +1,3 @@
+export const INVOICE_PAID_REPOSITORY = Symbol(
+  'INVOICE_PAID_REPOSITORY',
+);

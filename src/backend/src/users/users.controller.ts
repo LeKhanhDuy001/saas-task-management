@@ -4,7 +4,9 @@ import { CurrentUser } from '../common/current-user.decorator.js';
 import type { AuthenticatedUser } from '../common/authenticated-user.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { UpdateProfileDto } from './dto/update-profile.dto.js';
+import { ApiBearerAuth } from '@nestjs/swagger';
 
+@ApiBearerAuth()
 @Controller('api/v1/users/me')
 @UseGuards(JwtAuthGuard)
 export class UsersController {

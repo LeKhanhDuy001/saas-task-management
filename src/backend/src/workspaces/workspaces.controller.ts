@@ -23,7 +23,9 @@ import { InviteMemberDto } from './dto/invite-member.dto.js';
 import { TransferOwnershipDto } from './dto/transfer-ownership.dto.js';
 import { UpdateWorkspaceDto } from './dto/update-workspace.dto.js';
 import { WorkspacesService } from './workspaces.service.js';
+import { ApiBearerAuth } from '@nestjs/swagger';
 
+@ApiBearerAuth()
 @Controller('api/v1/workspaces')
 @UseGuards(JwtAuthGuard)
 export class WorkspacesController {
@@ -131,6 +133,7 @@ export class WorkspacesController {
   }
 }
 
+@ApiBearerAuth()
 @Controller('api/v1/invitations')
 @UseGuards(JwtAuthGuard)
 export class WorkspaceInvitationsController {
