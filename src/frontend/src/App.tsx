@@ -5,7 +5,7 @@ import { BillingPage } from './features/billing/pages/BillingPage'
 import { WorkspaceTasks } from './features/boards/WorkspaceTasks'
 import { TaskBoard } from './features/boards/TaskBoard'
 import { authApi, type User } from './features/auth/api/auth.api'
-import { isMockMode } from './lib/api-client'
+import { ApiError, isMockMode } from './lib/api-client'
 import {
   workspacesApi,
   type Workspace,
@@ -82,6 +82,8 @@ function App() {
   const [pendingEmail, setPendingEmail] = useState('')
   const [token, setToken] = useState(tokenFromUrl)
   const [loading, setLoading] = useState(true)
+  const [restoreError, setRestoreError] =
+    useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
 
@@ -110,8 +112,17 @@ function App() {
           setShowBilling(Boolean(billingWorkspace))
         }
       })
-      .catch(() => {
-        if (active) setUser(null)
+      .catch((error: unknown) => {
+        if (!active) return
+
+        if (
+          error instanceof ApiError &&
+          error.status === 401
+        ) {
+          setUser(null)
+        } else {
+          setRestoreError(messageOf(error))
+        }
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -407,23 +418,39 @@ function App() {
 
   async function handleLogout() {
     const loggedOut = await run(async () => {
-      try {
-        await authApi.logout()
-      } finally {
-        setUser(null)
-        setWorkspaces([])
-        setMembers([])
-        setScreen('login')
-        setShowTasks(false)
-        setShowBilling(false)
-        dismissBillingReturn()
-      }
+      await authApi.logout()
+
+      setUser(null)
+      setWorkspaces([])
+      setMembers([])
+      setSelectedId('')
+      setScreen('login')
+      setShowTasks(false)
+      setShowBilling(false)
+      dismissBillingReturn()
     })
     void loggedOut
   }
 
   if (loading) {
     return <main className="loading-screen" aria-live="polite">Loading your account…</main>
+  }
+
+  if (restoreError) {
+    return (
+      <main className="loading-screen">
+        <div role="alert">
+          <h2>Unable to restore your session</h2>
+          <p>{restoreError}</p>
+          <button
+            className="button"
+            onClick={() => window.location.reload()}
+          >
+            Try again
+          </button>
+        </div>
+      </main>
+    )
   }
 
   if (!user) {

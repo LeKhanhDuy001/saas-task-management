@@ -1,4 +1,11 @@
-import { ApiError, apiRequest, clearTokens, isMockMode, saveTokens } from '../../../lib/api-client'
+import {
+  ApiError,
+  apiRequest,
+  browserLogin,
+  browserLogout,
+  ensureAccessToken,
+  isMockMode,
+} from '../../../lib/api-client'
 
 export type User = {
   id: string
@@ -87,16 +94,7 @@ export const authApi = {
       saveMockState(state)
       return cleanUser(user)
     }
-    const result = await apiRequest<{
-      accessToken: string
-      refreshToken: string
-      user: User
-    }>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(input),
-    })
-    saveTokens(result.accessToken, result.refreshToken)
-    return result.user
+    return browserLogin<User>(input)
   },
 
   async logout() {
@@ -106,17 +104,7 @@ export const authApi = {
       saveMockState(state)
       return
     }
-    const refreshToken = sessionStorage.getItem('saas.refreshToken')
-    try {
-      if (refreshToken) {
-        await apiRequest('/auth/logout', {
-          method: 'POST',
-          body: JSON.stringify({ token: refreshToken }),
-        })
-      }
-    } finally {
-      clearTokens()
-    }
+    await browserLogout()
   },
 
   async verifyEmail(token: string) {
@@ -192,6 +180,8 @@ export const authApi = {
       if (!user) throw new ApiError('Sign in to continue', 401)
       return cleanUser(user)
     }
+    await ensureAccessToken()
+
     return apiRequest<User>('/users/me')
   },
 
