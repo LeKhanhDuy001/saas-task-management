@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import './App.css'
+import { BillingPage } from './features/billing/pages/BillingPage'
 import { WorkspaceTasks } from './features/boards/WorkspaceTasks'
 import { TaskBoard } from './features/boards/TaskBoard'
 import { authApi, type User } from './features/auth/api/auth.api'
@@ -26,6 +27,38 @@ type Notice = { kind: 'success' | 'error'; message: string }
 
 const query = new URLSearchParams(window.location.search)
 const tokenFromUrl = query.get('token') ?? ''
+
+type BillingReturn = {
+  result: 'success' | 'cancel' | 'portal'
+  workspaceId: string
+}
+
+function readBillingReturn(): BillingReturn | null {
+  const result = query.get('billing')
+  const workspaceId = query.get('workspaceId')
+
+  if (
+    (result !== 'success' && result !== 'cancel' && result !== 'portal') ||
+    !workspaceId
+  ) {
+    return null
+  }
+
+  return { result, workspaceId }
+}
+
+const initialBillingReturn = readBillingReturn()
+
+function findBillingWorkspace(
+  items: Workspace[],
+  billingReturn: BillingReturn | null,
+) {
+  return items.find(
+    (workspace) =>
+      workspace.id === billingReturn?.workspaceId &&
+      workspace.role === 'OWNER',
+  )
+}
 const initialScreen: AuthScreen =
   window.location.pathname.endsWith('/verify-email') ? 'verify-link'
     : window.location.pathname.endsWith('/reset-password') ? 'reset-link'
@@ -35,6 +68,12 @@ const initialScreen: AuthScreen =
 // BR08-BR20, BR56-BR60: the account UI exposes only the API-authorized tenant actions.
 function App() {
   const [showTasks, setShowTasks] = useState(false)
+  const [showBilling, setShowBilling] = useState(
+    Boolean(initialBillingReturn),
+  )
+
+  const [billingReturn, setBillingReturn] =
+    useState<BillingReturn | null>(initialBillingReturn)
   const [user, setUser] = useState<User | null>(null)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
   const [selectedId, setSelectedId] = useState('')
@@ -57,7 +96,19 @@ function App() {
         if (!active) return
         setUser(profile)
         setWorkspaces(items)
-        setSelectedId(items[0]?.id ?? '')
+
+        const billingWorkspace = findBillingWorkspace(
+          items,
+          initialBillingReturn,
+        )
+
+        setSelectedId(
+          billingWorkspace?.id ?? items[0]?.id ?? '',
+        )
+
+        if (initialBillingReturn) {
+          setShowBilling(Boolean(billingWorkspace))
+        }
       })
       .catch(() => {
         if (active) setUser(null)
@@ -95,7 +146,19 @@ function App() {
     const items = await workspacesApi.list()
     setUser(profile)
     setWorkspaces(items)
-    setSelectedId(items[0]?.id ?? '')
+
+    const billingWorkspace = findBillingWorkspace(
+      items,
+      billingReturn,
+    )
+
+    setSelectedId(
+      billingWorkspace?.id ?? items[0]?.id ?? '',
+    )
+
+    if (billingReturn) {
+      setShowBilling(Boolean(billingWorkspace))
+    }
     setScreen(initialScreen === 'accept-invite' && token ? 'accept-invite' : 'login')
   }
 
@@ -321,6 +384,27 @@ function App() {
     if (updated) setUser(updated)
   }
 
+  function dismissBillingReturn() {
+    setBillingReturn(null)
+
+    const url = new URL(window.location.href)
+
+    if (
+      ['success', 'cancel', 'portal'].includes(
+        url.searchParams.get('billing') ?? '',
+      )
+    ) {
+      url.searchParams.delete('billing')
+      url.searchParams.delete('workspaceId')
+
+      window.history.replaceState(
+        window.history.state,
+        '',
+        url.toString(),
+      )
+    }
+  }
+
   async function handleLogout() {
     const loggedOut = await run(async () => {
       try {
@@ -331,6 +415,8 @@ function App() {
         setMembers([])
         setScreen('login')
         setShowTasks(false)
+        setShowBilling(false)
+        dismissBillingReturn()
       }
     })
     void loggedOut
@@ -391,8 +477,23 @@ function App() {
         <aside className="sidebar">
           <div className="sidebar-heading">WORKSPACES</div>
           {selectedWorkspace && (
-            <button className="sidebar-create" onClick={() => setShowTasks(!showTasks)}>
+            <button className="sidebar-create" onClick={() => {
+              setShowBilling(false)
+              setShowTasks(!showTasks)
+            }}>
               {showTasks ? 'Cài đặt Workspace' : 'Công việc'}
+            </button>
+          )}
+          {selectedWorkspace && (
+            <button
+              className="sidebar-create"
+              aria-pressed={showBilling}
+              onClick={() => {
+                setShowTasks(false)
+                setShowBilling((value) => !value)
+              }}
+            >
+              {showBilling ? 'Cài đặt Workspace' : 'Billing & Plans'}
             </button>
           )}
           <div className="workspace-switcher">
@@ -412,17 +513,30 @@ function App() {
           </div>
           <button className="sidebar-create" onClick={() => {
             setShowTasks(false)
+            setShowBilling(false)
             requestAnimationFrame(() => document.getElementById('new-workspace-name')?.focus())
           }}>
             <span>＋</span> Create workspace
           </button>
           <div className="sidebar-footer">
-            <div className="plan-chip"><span className="online-dot" /> Free plan</div>
+            <div className="plan-chip"><span className="online-dot" /> Workspace</div>
             <p>Workspace data is private to its members.</p>
           </div>
         </aside>
 
-        {showTasks && selectedWorkspace ? (
+        {showBilling && selectedWorkspace ? (
+          <BillingPage
+            key={`${user.id}:${selectedWorkspace.id}:${selectedWorkspace.role}`}
+            workspace={selectedWorkspace}
+            checkoutResult={
+              billingReturn?.workspaceId === selectedWorkspace.id &&
+              selectedWorkspace.role === 'OWNER'
+                ? billingReturn.result
+                : null
+            }
+            onDismissCheckoutResult={dismissBillingReturn}
+          />
+        ) : showTasks && selectedWorkspace ? (
           isMockMode ? <TaskBoard /> : <WorkspaceTasks key={selectedWorkspace.id} workspace={selectedWorkspace} members={members} userId={user.id} />
         ) : <section className="main-content">
           <div className="page-heading">
