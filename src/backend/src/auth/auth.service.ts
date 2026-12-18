@@ -14,7 +14,7 @@ import type { RegisterDto } from './dto/register.dto.js';
 import type { ResetPasswordDto } from './dto/reset-password.dto.js';
 
 const ACCESS_TTL_SECONDS = 15 * 60;
-const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
+export const REFRESH_TTL_SECONDS = 30 * 24 * 60 * 60;
 const EMAIL_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
 
@@ -142,6 +142,11 @@ export class AuthService {
   }
 
   // BR07: revoke the caller's refresh session; access JWTs expire after 15 minutes.
+  async logoutBrowser(refreshToken: string): Promise<void> {
+    const claims = await this.verifyRefreshToken(refreshToken);
+    await this.logout(claims.sub, refreshToken);
+  }
+
   async logout(userId: string, refreshToken: string): Promise<void> {
     const claims = await this.verifyRefreshToken(refreshToken);
     if (claims.sub !== userId) {
