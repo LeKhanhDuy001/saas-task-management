@@ -1,4 +1,4 @@
-import type { FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { isTerminalList, type Board, type TaskList } from './task-data'
 
 type Props = {
@@ -7,6 +7,7 @@ type Props = {
   canManage: boolean
   onAddBoard: (name: string) => void
   onUpdateBoard: (board: Board) => void
+  onDeleteBoard?: (board: Board, reason: string, confirmation: string) => void
   onAddList: (name: string) => void
   onRenameList: (id: string, name: string) => void
   onArchiveList?: (id: string) => void
@@ -26,12 +27,72 @@ function submitName(
   if (reset) form.reset()
 }
 
+function ProjectDeletion({ board, onDelete }: {
+  board: Board
+  onDelete: (board: Board, reason: string, confirmation: string) => void
+}) {
+  const [confirming, setConfirming] = useState(false)
+  const [reason, setReason] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const allowed = board.canDelete === true
+
+  return (
+    <section className="task-detail-section">
+      <h3>Xóa dự án</h3>
+      {!allowed ? (
+        <>
+          <p className="task-archive-notice">
+            {board.canDelete === false
+              ? 'Dự án còn công việc (kể cả đã lưu trữ) hoặc nhãn đang sử dụng. Hãy xóa công việc hợp lệ hoặc lưu trữ dự án.'
+              : 'Chưa xác minh được điều kiện xóa. Hãy tải lại trang.'}
+          </p>
+          <button type="button" className="task-button task-button-danger" disabled>Xóa dự án</button>
+        </>
+      ) : !confirming ? (
+        <button type="button" className="task-button task-button-danger"
+          onClick={() => setConfirming(true)}>Xóa dự án</button>
+      ) : (
+        <form className="task-card-form" onSubmit={(event) => {
+          event.preventDefault()
+          if (confirmation.trim() === board.name && reason.trim()) {
+            onDelete(board, reason.trim(), confirmation)
+          }
+        }}>
+          <p className="task-archive-notice">
+            Xóa vĩnh viễn dự án <strong>{board.name}</strong> cùng các cột trống và nhãn không còn sử dụng. Không thể khôi phục.
+          </p>
+          <label className="task-field">
+            Lý do xóa (bắt buộc)
+            <textarea rows={3} maxLength={1000} required value={reason}
+              onChange={(event) => setReason(event.target.value)} />
+          </label>
+          <label className="task-field">
+            Nhập chính xác tên dự án để xác nhận
+            <input required value={confirmation}
+              onChange={(event) => setConfirmation(event.target.value)} autoComplete="off" />
+          </label>
+          <div className="task-form-actions">
+            <button type="button" className="task-button" onClick={() => {
+              setConfirming(false)
+              setReason('')
+              setConfirmation('')
+            }}>Hủy</button>
+            <button type="submit" className="task-button task-button-danger"
+              disabled={confirmation.trim() !== board.name || !reason.trim()}>Xác nhận xóa vĩnh viễn</button>
+          </div>
+        </form>
+      )}
+    </section>
+  )
+}
+
 export function ProjectSettings({
   board,
   lists,
   canManage,
   onAddBoard,
   onUpdateBoard,
+  onDeleteBoard,
   onAddList,
   onRenameList,
   onArchiveList,
@@ -85,6 +146,9 @@ export function ProjectSettings({
           >
             {board.archived ? 'Khôi phục dự án' : 'Lưu trữ dự án'}
           </button>
+          {onDeleteBoard && (
+            <ProjectDeletion key={board.id} board={board} onDelete={onDeleteBoard} />
+          )}
           {!board.archived && (
             <section className="task-settings-lists">
               <h3>Các cột</h3>

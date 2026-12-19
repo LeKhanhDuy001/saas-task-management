@@ -4,6 +4,7 @@ export type Board = {
   name: string
   background?: string | null
   archived: boolean
+  canDelete?: boolean
 }
 
 type Status = 'todo' | 'doing' | 'review' | 'done'

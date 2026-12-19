@@ -2,7 +2,7 @@ import { apiRequest } from '../../lib/api-client'
 import { isTerminalList, type Board, type TaskCard, type TaskDraft, type TaskList } from './task-data'
 
 type Page<T> = { items: T[]; page: number; pageSize: number; total: number }
-type BoardRow = { id: string; workspaceId: string; name: string; isArchived: boolean }
+type BoardRow = { id: string; workspaceId: string; name: string; isArchived: boolean; canDelete?: boolean }
 type ListRow = { id: string; boardId: string; name: string; isArchived: boolean }
 type CardRow = {
   id: string
@@ -61,6 +61,8 @@ export function workspaceTaskApi(workspaceId: string) {
     updateBoard: (board: Board) => write(
       `${root}/boards/${board.id}`, 'PATCH', { name: board.name, isArchived: board.archived, background: board.background },
     ),
+    deleteBoard: (id: string, reason: string, confirmation: string) =>
+      write<void>(`${root}/boards/${id}`, 'DELETE', { reason, confirmation }),
     addList: (boardId: string, name: string, position: number) =>
       write(`${root}/boards/${boardId}/lists`, 'POST', { name, position }),
     updateList: (boardId: string, id: string, body: object) =>

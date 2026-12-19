@@ -1,6 +1,6 @@
 import { TaskQuotaService } from '../task-access/task-quota.service.js';
 import { lockTaskBoard } from '../task-access/task-board-lock.js';
-import { Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { optionalText, taskFlag, taskPage, taskText } from '../task-access/task-input.js';
 
@@ -26,10 +26,28 @@ export class BoardsController {
     const page = taskPage(rawPage, 1, 1000000);
     const pageSize = taskPage(rawPageSize, 20, 100);
     const where = { workspaceId };
-    const [items, total] = await this.prisma.$transaction([
-      this.prisma.board.findMany({ where, orderBy: [{ position: 'asc' }, { id: 'asc' }], skip: (page - 1) * pageSize, take: pageSize }),
+    const [boards, total] = await this.prisma.$transaction([
+      this.prisma.board.findMany({
+        where,
+        orderBy: [{ position: 'asc' }, { id: 'asc' }],
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include: {
+          _count: {
+            select: {
+              lists: { where: { cards: { some: {} } } },
+              labels: { where: { cards: { some: {} } } },
+            },
+          },
+        },
+      }),
       this.prisma.board.count({ where }),
     ]);
+    // Count every remaining card, including cards in archived lists and archived cards.
+    const items = boards.map(({ _count, ...board }) => ({
+      ...board,
+      canDelete: _count.lists === 0 && _count.labels === 0,
+    }));
     return { items, total, page, pageSize };
   }
 
@@ -78,6 +96,61 @@ export class BoardsController {
       });
       if (!board) throw new NotFoundException();
       return board;
+    });
+  }
+
+  @WorkspaceRoles('OWNER', 'ADMIN')
+  @Delete(':boardId')
+  @HttpCode(204)
+  async remove(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
+    @Param('boardId', ParseUUIDPipe) id: string,
+    @Body() body: Record<string, unknown> | undefined,
+  ): Promise<void> {
+    const reason = taskText(body?.reason, 'reason', 1000);
+    const rawConfirmation = body?.confirmation;
+    const confirmation = typeof rawConfirmation === 'string'
+      ? rawConfirmation.trim()
+      : '';
+    if (!confirmation || confirmation.length > 255) {
+      throw new BadRequestException('Nhập tên dự án để xác nhận');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      // The same board lock is acquired by card creation and other mutations.
+      // Empty boards can be deleted, even if they previously contained cards.
+      await lockTaskBoard(tx, workspaceId, { boardId: id }, true);
+      const board = await tx.board.findFirst({ where: { id, workspaceId } });
+      if (!board) throw new NotFoundException();
+      if (confirmation !== board.name) {
+        throw new BadRequestException('Tên dự án xác nhận không chính xác');
+      }
+      // History is retained but is not a deletion restriction. Check actual cards
+      // without filtering out archived cards/lists. Unused project labels and
+      // empty lists can cascade-delete; linked labels are protected as a safeguard.
+      const result = await tx.board.deleteMany({
+        where: {
+          id,
+          workspaceId,
+          lists: { none: { cards: { some: {} } } },
+          labels: { none: { cards: { some: {} } } },
+        },
+      });
+      if (result.count !== 1) {
+        throw new ConflictException('Dự án vẫn còn công việc hoặc nhãn đang được sử dụng. Không thể xóa.');
+      }
+
+      // No foreign key to Board: the audit snapshot must survive its deletion.
+      await tx.boardDeletionLog.create({
+        data: {
+          workspaceId,
+          boardId: id,
+          boardName: board.name,
+          deletedBy: actor.id,
+          reason,
+        },
+      });
     });
   }
 }

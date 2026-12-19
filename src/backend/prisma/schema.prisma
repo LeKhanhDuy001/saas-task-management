@@ -149,6 +149,7 @@ model Board {
   background  String?  @db.VarChar(255)
   position    Decimal  @default(0) @db.Decimal(18, 6)
   isArchived  Boolean  @default(false) @map("is_archived")
+  hasTaskHistory Boolean @default(false) @map("has_task_history")
   createdBy   String   @map("created_by") @db.Uuid
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -161,6 +162,20 @@ model Board {
   @@index([workspaceId, position])
   @@index([createdBy])
   @@map("boards")
+}
+
+// Keep the deletion record even after the board is removed.
+model BoardDeletionLog {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  boardId     String   @unique @map("board_id") @db.Uuid
+  boardName   String   @map("board_name") @db.VarChar(255)
+  deletedBy   String   @map("deleted_by") @db.Uuid
+  reason      String   @db.VarChar(1000)
+  deletedAt   DateTime @default(now()) @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([workspaceId, deletedAt])
+  @@map("board_deletion_logs")
 }
 
 model List {
