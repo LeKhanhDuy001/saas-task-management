@@ -175,6 +175,14 @@ describe.skipIf(process.env.TV2_TEST_LOCAL !== '1')('Task API on local PostgreSQ
         userId: ownerId, content: 'Chuyển trạng thái: Chờ duyệt → Hoàn thành\nApproved and complete',
       });
     });
+    const boardPath = `${path}/boards/${String(board.body.id)}`;
+    await api.patch(boardPath).set(...owner).send({ isArchived: true }).expect(200);
+    await api.delete(boardPath).set(...owner).send({
+      reason: 'Completed', confirmation: 'Kanban',
+    }).expect(409);
+    await api.get(assignedPath).set(...owner).expect(200);
+    // Preserve the original active-board quota fixture for the next test.
+    await api.patch(boardPath).set(...owner).send({ isArchived: false }).expect(200);
   });
 
   it('enforces roles, archived read-only mode, collaboration, attachments, and concurrent quotas', async () => {
@@ -315,4 +323,143 @@ describe.skipIf(process.env.TV2_TEST_LOCAL !== '1')('Task API on local PostgreSQ
       await prisma.user.deleteMany({ where: { id: memberId } });
     }
   });
+
+  it('deletes boards with no remaining cards, audits removal and releases quota', async () => {
+    const api = request(app.getHttpServer());
+    const deletionWorkspace = randomUUID();
+    const adminId = randomUUID();
+    const memberId = randomUUID();
+    const jwt = new JwtService({ secret: getJwtSecret('JWT_ACCESS_SECRET') });
+    const auth = (id: string) => ['Authorization', 'Bearer ' + jwt.sign({ sub: id, type: 'access' }, { expiresIn: '5m' })] as const;
+    const path = `/api/v1/workspaces/${deletionWorkspace}`;
+    const boardsPath = path + '/boards';
+    const owner = auth(ownerId);
+    const admin = auth(adminId);
+    const member = auth(memberId);
+    const outsider = auth(outsiderId);
+    const reason = 'Dự án tạo nhầm';
+    const confirmationFor = (name: string) => ({ reason, confirmation: name });
+    const expectCanDelete = async (id: string, expected: boolean) => {
+      const response = await api.get(boardsPath).set(...owner).expect(200);
+      expect(response.body.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id, canDelete: expected }),
+      ]));
+    };
+    const ownerRole = await prisma.role.findUniqueOrThrow({ where: { name: 'Owner' } });
+    const adminRole = await prisma.role.upsert({ where: { name: 'Admin' }, create: { name: 'Admin' }, update: {} });
+    const memberRole = await prisma.role.upsert({ where: { name: 'Member' }, create: { name: 'Member' }, update: {} });
+
+    try {
+      await prisma.$transaction(async (tx) => {
+        await tx.workspace.create({ data: {
+          id: deletionWorkspace, slug: deletionWorkspace, name: 'Deletion fixture', ownerId,
+        } });
+        await tx.subscription.create({ data: { planId, workspaceId: deletionWorkspace, status: 'active' } });
+        for (const [id, roleId] of [[ownerId, ownerRole.id], [adminId, adminRole.id], [memberId, memberRole.id]]) {
+          if (id !== ownerId) await tx.user.create({ data: {
+            id, email: `${id}@example.test`, fullName: 'Deletion fixture', isVerified: true,
+            passwordHash: 'fixture-login-disabled',
+          } });
+          await tx.workspaceMember.create({ data: { workspaceId: deletionWorkspace, userId: id, roleId } });
+        }
+      });
+
+      const a = await api.post(boardsPath).set(...owner).send({ name: 'Empty A', defaultLists: true }).expect(201);
+      const b = await api.post(boardsPath).set(...admin).send({ name: 'Empty B', defaultLists: true }).expect(201);
+      const aId = String(a.body.id);
+      const bId = String(b.body.id);
+      const aPath = boardsPath + '/' + aId;
+      const bPath = boardsPath + '/' + bId;
+      expect(a.body.hasTaskHistory).toBe(false);
+      await expectCanDelete(aId, true);
+      expect(await prisma.list.count({ where: { boardId: aId } })).toBe(4);
+      await api.post(boardsPath).set(...owner).send({ name: 'Quota blocked' }).expect(409);
+
+      await api.delete(aPath).send(confirmationFor('Empty A')).expect(401);
+      await api.delete(aPath).set(...member).send(confirmationFor('Empty A')).expect(403);
+      await api.delete(aPath).set(...outsider).send(confirmationFor('Empty A')).expect(403);
+      await api.delete(boardsPath + '/' + otherBoardId).set(...owner).send(confirmationFor('Other board')).expect(404);
+      await api.delete(aPath).set(...owner).send({ reason: ' ', confirmation: 'Empty A' }).expect(400);
+      await api.delete(aPath).set(...owner).send({ reason, confirmation: 'Wrong name' }).expect(400);
+      await api.delete(aPath).set(...owner).send({ reason: 'x'.repeat(1001), confirmation: 'Empty A' }).expect(400);
+      expect(await prisma.boardDeletionLog.count({ where: { workspaceId: deletionWorkspace } })).toBe(0);
+
+      await api.delete(aPath).set(...owner).send(confirmationFor('  Empty A  ')).expect(204);
+      expect(await prisma.board.findUnique({ where: { id: aId } })).toBeNull();
+      expect(await prisma.list.count({ where: { boardId: aId } })).toBe(0);
+      expect(await prisma.boardDeletionLog.findUnique({ where: { boardId: aId } })).toMatchObject({
+        workspaceId: deletionWorkspace, boardName: 'Empty A', deletedBy: ownerId, reason,
+      });
+      await api.delete(aPath).set(...owner).send(confirmationFor('Empty A')).expect(404);
+
+      // The active quota slot must be available and the selected project list updated.
+      const c = await api.post(boardsPath).set(...owner).send({ name: 'History', defaultLists: true }).expect(201);
+      const cId = String(c.body.id);
+      const cPath = boardsPath + '/' + cId;
+      await api.patch(bPath).set(...admin).send({ isArchived: true }).expect(200);
+      await api.delete(bPath).set(...admin).send(confirmationFor('Empty B')).expect(204);
+      expect(await prisma.boardDeletionLog.findUnique({ where: { boardId: bId } })).toMatchObject({
+        boardName: 'Empty B', deletedBy: adminId,
+      });
+      const first = await prisma.list.findFirstOrThrow({ where: { boardId: cId }, orderBy: { position: 'asc' } });
+      // Failed input must not create history.
+      await api.post(`${path}/lists/${first.id}/cards`).set(...owner).send({ title: 'Invalid' }).expect(400);
+      expect((await prisma.board.findUniqueOrThrow({ where: { id: cId } })).hasTaskHistory).toBe(false);
+      const card = await api.post(`${path}/lists/${first.id}/cards`).set(...owner)
+        .send({ title: 'First card', dueDate: futureDueDate() }).expect(201);
+      const cardId = String(card.body.id);
+      expect((await prisma.board.findUniqueOrThrow({ where: { id: cId } })).hasTaskHistory).toBe(true);
+      await expectCanDelete(cId, false);
+      const label = await api.post(`${path}/cards/${cardId}/labels`).set(...owner)
+        .send({ name: 'Former task label', color: '#2563eb' }).expect(201);
+      const labelId = String(label.body.labelId);
+      await api.delete(cPath).set(...owner).send(confirmationFor('History')).expect(409);
+      await api.patch(`${path}/cards/${cardId}`).set(...owner).send({ isArchived: true }).expect(200);
+      await expectCanDelete(cId, false);
+      await api.delete(cPath).set(...owner).send(confirmationFor('History')).expect(409);
+      await api.patch(`${path}/cards/${cardId}`).set(...owner).send({ isArchived: false }).expect(200);
+      await api.delete(`${path}/cards/${cardId}`).set(...owner).expect(204);
+      expect(await prisma.card.count({ where: { list: { boardId: cId } } })).toBe(0);
+      // Previous card history and unused labels must not prevent deletion.
+      expect((await prisma.board.findUniqueOrThrow({ where: { id: cId } })).hasTaskHistory).toBe(true);
+      await expectCanDelete(cId, true);
+      await api.delete(cPath).set(...member).send(confirmationFor('History')).expect(403);
+      await api.delete(cPath).set(...admin).send(confirmationFor('History')).expect(204);
+      expect(await prisma.board.findUnique({ where: { id: cId } })).toBeNull();
+      expect(await prisma.label.findUnique({ where: { id: labelId } })).toBeNull();
+      expect(await prisma.boardDeletionLog.findUnique({ where: { boardId: cId } })).toMatchObject({
+        boardName: 'History', deletedBy: adminId, reason,
+      });
+
+      // An older empty board is also removable; the history flag is informational.
+      const legacy = await prisma.board.create({ data: {
+        workspaceId: deletionWorkspace, name: 'Legacy', createdBy: ownerId, hasTaskHistory: true,
+      } });
+      await expectCanDelete(legacy.id, true);
+      await api.delete(boardsPath + '/' + legacy.id).set(...owner).send(confirmationFor('Legacy')).expect(204);
+
+      // The create-card and delete-board requests serialize on the same board.
+      const race = await api.post(boardsPath).set(...owner).send({ name: 'Race', defaultLists: true }).expect(201);
+      const raceId = String(race.body.id);
+      const raceList = await prisma.list.findFirstOrThrow({ where: { boardId: raceId }, orderBy: { position: 'asc' } });
+      const [creation, deletion] = await Promise.all([
+        api.post(`${path}/lists/${raceList.id}/cards`).set(...owner).send({ title: 'Race card', dueDate: futureDueDate() }),
+        api.delete(boardsPath + '/' + raceId).set(...owner).send(confirmationFor('Race')),
+      ]);
+      expect([[201, 409], [404, 204]]).toContainEqual([creation.status, deletion.status]);
+      if (creation.status === 201) {
+        expect(await prisma.board.findUnique({ where: { id: raceId } })).toMatchObject({ hasTaskHistory: true });
+        expect(await prisma.card.findUnique({ where: { id: String(creation.body.id) } })).not.toBeNull();
+        expect(await prisma.boardDeletionLog.findUnique({ where: { boardId: raceId } })).toBeNull();
+      } else {
+        expect(await prisma.board.findUnique({ where: { id: raceId } })).toBeNull();
+        expect(await prisma.boardDeletionLog.findUnique({ where: { boardId: raceId } })).not.toBeNull();
+      }
+    } finally {
+      await prisma.boardDeletionLog.deleteMany({ where: { workspaceId: deletionWorkspace } });
+      await prisma.subscription.deleteMany({ where: { workspaceId: deletionWorkspace } });
+      await prisma.workspace.deleteMany({ where: { id: deletionWorkspace } });
+      await prisma.user.deleteMany({ where: { id: { in: [adminId, memberId] } } });
+    }
+  }, 20_000);
 });

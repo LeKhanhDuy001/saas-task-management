@@ -48,7 +48,7 @@ export function WorkspaceTasks({ workspace, members, userId }: Props) {
   const data = contents?.boardId === board?.id ? contents : undefined
   const lists = data?.lists ?? []
   const cards = data?.cards ?? []
-  const canManage = workspace.role !== 'MEMBER'
+  const canManage = workspace.role === 'OWNER' || workspace.role === 'ADMIN'
   const editable = Boolean(board && !board.archived && !busy && !loading && !pendingMove)
   const opened = dialog && typeof dialog === 'object' ? cards.find((card) => card.id === dialog.id) ?? dialog : undefined
   const readOnly = Boolean(board?.archived || opened?.completed)
@@ -215,13 +215,19 @@ export function WorkspaceTasks({ workspace, members, userId }: Props) {
         </TaskDialog>
       )}
       {dialog === 'settings' && (
-        <TaskDialog title="Quản lý dự án" onClose={() => setDialog(null)}>
+        <TaskDialog title="Quản lý dự án" onClose={() => { if (!writing.current) setDialog(null) }}>
           {feedback}
-          <fieldset disabled={busy}>
+          <fieldset disabled={busy || loading}>
             <ProjectSettings
               board={board} lists={lists} canManage={canManage}
               onAddBoard={(name) => void change(async () => selectBoard((await api.addBoard(name)).id))}
               onUpdateBoard={(item) => void change(() => api.updateBoard(item))}
+              onDeleteBoard={(item, reason, confirmation) => void change(async () => {
+                await api.deleteBoard(item.id, reason, confirmation)
+                setBoards((current) => current.filter((project) => project.id !== item.id))
+                setContents(undefined)
+                selectBoard('')
+              })}
               onAddList={(name) => board && void change(() =>
                 api.addList(board.id, name, lists.length + 1))}
               onRenameList={(id, name) => board && void change(() =>
