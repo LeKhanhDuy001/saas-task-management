@@ -91,10 +91,11 @@ export function TaskColumns({ lists, cards, editable, onOpen, onMove }: ColumnsP
                   type="button"
                   key={card.id}
                   className="task-tile"
-                  draggable={editable}
+                  draggable={editable && !card.completed}
                   data-dragged={draggedId === card.id}
                   onClick={() => onOpen(card.id)}
                   onDragStart={(event) => {
+                    if (!editable || card.completed) { event.preventDefault(); return }
                     event.dataTransfer.setData('text/plain', card.id)
                     event.dataTransfer.effectAllowed = 'move'
                     setDraggedId(card.id)
