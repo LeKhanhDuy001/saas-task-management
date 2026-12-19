@@ -2,7 +2,8 @@ import { isUUID } from 'class-validator';
 import { lockTaskBoard } from '../task-access/task-board-lock.js';
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { optionalDate, optionalText, taskFlag, taskPage, taskPosition, taskText } from '../task-access/task-input.js';
+import { optionalText, taskFlag, taskPage, taskPosition, taskText } from '../task-access/task-input.js';
+import { creationAssignees, isTerminalList, validateDueDate, validateTransition } from '../task-access/task-workflow.js';
 
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { WorkspaceMemberGuard } from '../../common/workspace-member.guard.js';
@@ -55,39 +56,64 @@ export class CardsController {
   @Post('lists/:listId/cards')
   async create(@CurrentUser() actor: AuthenticatedUser, @Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('listId', ParseUUIDPipe) listId: string, @Body() body: Record<string, unknown> | undefined) {
     return this.prisma.$transaction(async (tx) => {
-      await lockTaskBoard(tx, workspaceId, { listId });
-      const createdBy = actor.id;
-      const list = await tx.list.findFirst({ where: { id: listId, isArchived: false, board: { workspaceId } }, select: { id: true } });
-      if (!list) throw new NotFoundException();
+      const boardId = await lockTaskBoard(tx, workspaceId, { listId });
+      const columns = await tx.list.findMany({
+        where: { boardId, isArchived: false },
+        orderBy: [{ position: 'asc' }, { id: 'asc' }],
+        select: { id: true, name: true },
+      });
+      if (!columns.some((column) => column.id === listId)) throw new NotFoundException();
+      const first = columns.find((column) => !isTerminalList(column.name));
+      if (!first || first.id !== listId) {
+        throw new ConflictException('Công việc mới phải thuộc trạng thái đầu tiên');
+      }
+      const dueDate = validateDueDate(body?.dueDate);
+      const assigneeIds = await creationAssignees(tx, workspaceId, actor.id, body?.assigneeIds);
       const last = await tx.card.aggregate({ where: { listId }, _max: { position: true } });
       return tx.card.create({
         data: {
-          listId, createdBy, position: (last._max.position?.toNumber() ?? 0) + 1, title: taskText(body?.title, 'title'),
+          listId, createdBy: actor.id, position: (last._max.position?.toNumber() ?? 0) + 1, title: taskText(body?.title, 'title'),
           description: optionalText(body?.description, 'description'),
-          dueDate: optionalDate(body?.dueDate, 'dueDate'),
+          dueDate,
+          members: { create: assigneeIds.map((userId) => ({ userId })) },
         },
       });
     });
   }
 
   @Patch('cards/:cardId')
-  async update(@Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('cardId', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown> | undefined) {
+  async update(@CurrentUser() actor: AuthenticatedUser, @Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('cardId', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown> | undefined) {
     return this.prisma.$transaction(async (tx) => {
       const boardId = await lockTaskBoard(tx, workspaceId, { cardId: id });
+      const current = await tx.card.findUniqueOrThrow({ where: { id } });
+      const description = optionalText(body?.description, 'description');
       const listId = body?.listId;
+      let completedAt: Date | undefined;
+      let position: number | undefined;
+      if (body?.completedAt !== undefined) {
+        throw new BadRequestException('Hãy chuyển công việc vào cột Hoàn thành để kết thúc');
+      }
       if (listId !== undefined) {
         if (typeof listId !== 'string' || !isUUID(listId)) throw new BadRequestException('Invalid listId');
         const dest = await tx.list.findFirst({ where: { id: listId, boardId, isArchived: false } });
         if (!dest) throw new NotFoundException();
+        await validateTransition(tx, workspaceId, boardId, actor.id, current, listId,
+          body?.transitionNote, body?.expectedListId);
+        if (current.listId !== listId) {
+          if (isTerminalList(dest.name)) completedAt = new Date();
+          const last = await tx.card.aggregate({ where: { listId }, _max: { position: true } });
+          position = (last._max.position?.toNumber() ?? 0) + 1;
+        }
       }
       const [card] = await tx.card.updateManyAndReturn({
         where: { id, list: { board: { workspaceId } } },
         data: {
           listId,
           title: body?.title === undefined ? undefined : taskText(body.title, 'title'),
-          description: optionalText(body?.description, 'description'),
-          dueDate: optionalDate(body?.dueDate, 'dueDate'),
-          completedAt: optionalDate(body?.completedAt, 'completedAt'),
+          description,
+          dueDate: validateDueDate(body?.dueDate, current.dueDate),
+          completedAt,
+          position,
           isArchived: body?.isArchived === undefined ? undefined : taskFlag(body.isArchived, 'isArchived'),
         },
       });
@@ -98,18 +124,27 @@ export class CardsController {
 
   @Post('cards/:cardId/move/:listId')
   @HttpCode(200)
-  async move(@Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('cardId', ParseUUIDPipe) id: string, @Param('listId', ParseUUIDPipe) listId: string, @Body() body: Record<string, unknown> | undefined) {
+  async move(@CurrentUser() actor: AuthenticatedUser, @Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('cardId', ParseUUIDPipe) id: string, @Param('listId', ParseUUIDPipe) listId: string, @Body() body: Record<string, unknown> | undefined) {
     return this.prisma.$transaction(async (tx) => {
       const boardId = await lockTaskBoard(tx, workspaceId, { cardId: id });
       const destination = await tx.list.findFirst({
         where: { id: listId, boardId, isArchived: false },
       });
       if (!destination) throw new NotFoundException();
+      const current = await tx.card.findUniqueOrThrow({ where: { id } });
+      await validateTransition(tx, workspaceId, boardId, actor.id, current, listId,
+        body?.transitionNote, body?.expectedListId);
+      if (isTerminalList(destination.name)) {
+        const last = await tx.card.aggregate({ where: { listId }, _max: { position: true } });
+        return tx.card.update({ where: { id }, data: {
+          listId, completedAt: new Date(), position: (last._max.position?.toNumber() ?? 0) + 1,
+        } });
+      }
       if (body?.order === undefined) {
         return tx.card.update({ where: { id }, data: { listId, position: taskPosition(body?.position) } });
       }
       const others = await tx.card.findMany({
-        where: { listId, id: { not: id }, isArchived: false },
+        where: { listId, id: { not: id }, isArchived: false, completedAt: null },
         orderBy: [{ position: 'asc' }, { id: 'asc' }],
         select: { id: true, position: true },
       });

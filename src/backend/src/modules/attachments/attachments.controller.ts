@@ -190,7 +190,17 @@ export class LocalTransferController {
         if (bytes.includes(0)) throw new Error();
       } catch { throw new BadRequestException('Expected UTF-8 text'); }
     }
-    await this.storage.put(ticket.id, bytes);
+    await this.db.$transaction(async (tx) => {
+      await lockTaskBoard(tx, ticket.workspaceId, { cardId: ticket.cardId });
+      if (!await tx.workspaceMember.findUnique({
+        where: { workspaceId_userId: { workspaceId: ticket.workspaceId, userId: ticket.userId } },
+        select: { id: true },
+      })) throw new ForbiddenException();
+      if (await tx.attachment.findUnique({ where: { id: ticket.id } })) {
+        throw new ConflictException('Attachment already confirmed');
+      }
+      await this.storage.put(ticket.id, bytes);
+    });
   }
 
   @Get(':token')

@@ -22,6 +22,9 @@ export type TaskDraft = {
   description: string
   dueDate: string
   assignee: string
+  assigneeIds?: string[]
+  transitionNote?: string
+  expectedListId?: string
 }
 
 export type TaskCard = TaskDraft & { number: number | string; completed?: boolean; memberIds?: string[] }
@@ -105,4 +108,28 @@ export function isOverdue(date: string) {
   const [year, month, day] = date.split('-').map(Number)
   return new Date(year, month - 1, day) <
     new Date(today.getFullYear(), today.getMonth(), today.getDate())
+}
+
+// Match backend business-date validation, independent of the browser's timezone.
+export function taskTomorrow() {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date())
+  const part = (type: string) => parts.find((item) => item.type === type)?.value
+  const date = new Date(`${part('year')}-${part('month')}-${part('day')}T00:00:00.000Z`)
+  date.setUTCDate(date.getUTCDate() + 1)
+  return date.toISOString().slice(0, 10)
+}
+
+export function isTerminalList(name: string) {
+  const normalized = name.trim().normalize('NFC').toLocaleLowerCase('vi')
+  return normalized === 'hoàn thành' || normalized === 'done'
+}
+
+// Always use the full active list order, not the currently filtered columns.
+export function isSequentialTaskTransition(lists: readonly TaskList[], fromId: string, toId: string) {
+  const from = lists.findIndex((list) => list.id === fromId)
+  const to = lists.findIndex((list) => list.id === toId)
+  return from !== -1 && to !== -1 && lists[from].status !== 'done' &&
+    Math.abs(to - from) === 1
 }

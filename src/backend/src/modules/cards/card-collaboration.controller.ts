@@ -16,6 +16,7 @@ import { taskFlag, taskText } from '../task-access/task-input.js';
 export class CardCollaborationController {
   constructor(private readonly prisma: PrismaService) {}
 
+  @WorkspaceRoles('OWNER', 'ADMIN')
   @Put('members/:userId')
   async assign(
     @Param('workspaceId', ParseUUIDPipe) workspaceId: string,
@@ -34,6 +35,7 @@ export class CardCollaborationController {
     });
   }
 
+  @WorkspaceRoles('OWNER', 'ADMIN')
   @Delete('members/:userId')
   @HttpCode(204)
   async unassign(

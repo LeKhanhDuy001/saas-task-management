@@ -1,7 +1,8 @@
 import { lockTaskBoard } from '../task-access/task-board-lock.js';
-import { BadRequestException, Body, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { taskFlag, taskPosition, taskText } from '../task-access/task-input.js';
+import { isTerminalList } from '../task-access/task-workflow.js';
 
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { WorkspaceMemberGuard } from '../../common/workspace-member.guard.js';
@@ -22,7 +23,8 @@ export class ListsController {
   @Get()
   async list(@Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('boardId', ParseUUIDPipe) boardId: string) {
     await this.requireBoard(boardId, workspaceId);
-    return this.prisma.list.findMany({ where: { boardId, board: { workspaceId } }, orderBy: [{ position: 'asc' }, { id: 'asc' }] });
+    const columns = await this.prisma.list.findMany({ where: { boardId, board: { workspaceId } }, orderBy: [{ position: 'asc' }, { id: 'asc' }] });
+    return columns.sort((a, b) => Number(isTerminalList(a.name)) - Number(isTerminalList(b.name)));
   }
 
   @WorkspaceRoles('OWNER', 'ADMIN')
@@ -30,7 +32,14 @@ export class ListsController {
   async create(@Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('boardId', ParseUUIDPipe) boardId: string, @Body() body: Record<string, unknown> | undefined) {
     return this.prisma.$transaction(async (tx) => {
       await lockTaskBoard(tx, workspaceId, { boardId });
-      return tx.list.create({ data: { boardId, name: taskText(body?.name, 'name'), position: taskPosition(body?.position) } });
+      const name = taskText(body?.name, 'name');
+      if (isTerminalList(name)) {
+        const columns = await tx.list.findMany({ where: { boardId, isArchived: false }, select: { name: true } });
+        if (columns.some((column) => isTerminalList(column.name))) {
+          throw new ConflictException('Dự án đã có trạng thái Hoàn thành');
+        }
+      }
+      return tx.list.create({ data: { boardId, name, position: taskPosition(body?.position) } });
     });
   }
 
@@ -39,13 +48,21 @@ export class ListsController {
   async update(@Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('boardId', ParseUUIDPipe) boardId: string, @Param('listId', ParseUUIDPipe) id: string, @Body() body: Record<string, unknown> | undefined) {
     return this.prisma.$transaction(async (tx) => {
       await lockTaskBoard(tx, workspaceId, { boardId });
+      const current = await tx.list.findFirst({ where: { id, boardId } });
+      if (!current) throw new NotFoundException();
+      if (isTerminalList(current.name)) {
+        throw new ConflictException('Không thể sửa hoặc lưu trữ cột Hoàn thành');
+      }
+      if (typeof body?.name === 'string' && isTerminalList(body.name)) {
+        throw new ConflictException('Hãy tạo cột Hoàn thành riêng, không đổi tên cột đang dùng');
+      }
       if (body?.direction !== undefined) {
         const direction = body.direction;
         if (direction !== -1 && direction !== 1) throw new BadRequestException('Invalid direction');
-        const columns = await tx.list.findMany({
+        const columns = (await tx.list.findMany({
           where: { boardId, isArchived: false },
           orderBy: [{ position: 'asc' }, { id: 'asc' }],
-        });
+        })).filter((column) => !isTerminalList(column.name));
         const index = columns.findIndex((list) => list.id === id);
         if (index < 0) throw new NotFoundException();
         const neighbor = index + direction;

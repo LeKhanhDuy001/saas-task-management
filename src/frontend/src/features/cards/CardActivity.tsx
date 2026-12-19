@@ -11,13 +11,14 @@ type Detail = {
     title: string
     items: { id: string; content: string; isChecked: boolean }[]
   }[]
-  comments: { id: string; userId: string; content: string }[]
+  comments: { id: string; userId: string; content: string; createdAt: string }[]
   attachments: { id: string; fileName: string; uploadedBy: string }[]
 }
 
-function TextAction({ name, action, initial = '' }: {
+function TextAction({ name, action, initial = '', multiline = false }: {
   name: string
   initial?: string
+  multiline?: boolean
   action: (text: string) => Promise<boolean>
 }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -28,7 +29,34 @@ function TextAction({ name, action, initial = '' }: {
   }
   return (
     <form onSubmit={(event) => void submit(event)} className="task-inline-form">
-      <input name="value" aria-label={name} placeholder={name} defaultValue={initial} required />
+      {multiline ? (
+        <textarea
+          name="value"
+          aria-label={name}
+          placeholder={name}
+          defaultValue={initial}
+          rows={4}
+          required
+          style={{
+            width: '100%',
+            minWidth: 0,
+            resize: 'vertical',
+            border: '1px solid #d1d5db',
+            borderRadius: '8px',
+            padding: '12px',
+            font: 'inherit',
+            lineHeight: 1.5,
+          }}
+        />
+      ) : (
+        <input
+          name="value"
+          aria-label={name}
+          placeholder={name}
+          defaultValue={initial}
+          required
+        />
+      )}
       <button className="task-button">{name}</button>
     </form>
   )
@@ -40,9 +68,10 @@ type Props = {
   members: WorkspaceMember[]
   userId: string
   readOnly: boolean
+  onMemberIdsChange?: (ids: string[]) => void
 }
 
-export function CardActivity({ cardId, workspace, members, userId, readOnly }: Props) {
+export function CardActivity({ cardId, workspace, members, userId, readOnly, onMemberIdsChange }: Props) {
   const path = `/workspaces/${workspace.id}/cards/${cardId}`
   const [detail, setDetail] = useState<Detail>()
   const [error, setError] = useState('')
@@ -64,7 +93,9 @@ export function CardActivity({ cardId, workspace, members, userId, readOnly }: P
     setError('')
     try {
       await action()
-      setDetail(await apiRequest<Detail>(path))
+      const updated = await apiRequest<Detail>(path)
+      setDetail(updated)
+      onMemberIdsChange?.(updated.members.map((member) => member.userId))
       setEditing('')
       return true
     } catch (cause) {
@@ -121,7 +152,7 @@ export function CardActivity({ cardId, workspace, members, userId, readOnly }: P
         {members.map((member) => {
           const checked = detail.members.some((item) => item.userId === member.id)
           return <label key={member.id} className="task-checkbox">
-            <input type="checkbox" checked={checked} disabled={readOnly}
+            <input type="checkbox" checked={checked} disabled={readOnly || workspace.role === 'MEMBER'}
               onChange={() => void write(checked ? 'DELETE' : 'PUT', 'members/' + member.id)} />
             {member.fullName}
           </label>
@@ -150,8 +181,12 @@ export function CardActivity({ cardId, workspace, members, userId, readOnly }: P
         {!readOnly && <TextAction name="Tạo checklist" action={(title) => write('POST', 'checklists', { title })} />}
         <h3>Bình luận</h3>
         {detail.comments.map((entry) => <div key={entry.id} className="task-detail-item">
-          {editing === entry.id ? <TextAction name="Lưu bình luận" initial={entry.content}
-            action={(content) => write('PATCH', 'comments/' + entry.id, { content })} /> : <p>{entry.content}</p>}
+          <div>
+            <small>{members.find((member) => member.id === entry.userId)?.fullName ?? 'Thành viên'} · {new Date(entry.createdAt).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</small>
+            {editing === entry.id ? <TextAction name="Lưu bình luận" initial={entry.content} multiline
+              action={(content) => write('PATCH', 'comments/' + entry.id, { content })} />
+              : <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{entry.content}</p>}
+          </div>
           {!readOnly && entry.userId === userId && <>
             <button onClick={() => setEditing(editing === entry.id ? '' : entry.id)}>
               {editing === entry.id ? 'Hủy' : 'Sửa'}
@@ -159,7 +194,7 @@ export function CardActivity({ cardId, workspace, members, userId, readOnly }: P
             <button onClick={() => void write('DELETE', 'comments/' + entry.id)}>Xóa</button>
           </>}
         </div>)}
-        {!readOnly && <TextAction name="Gửi bình luận" action={(content) => write('POST', 'comments', { content })} />}
+        {!readOnly && <TextAction name="Gửi bình luận" multiline action={(content) => write('POST', 'comments', { content })} />}
         <h3>Tệp đính kèm</h3>
         {detail.attachments.map((file) => <div key={file.id} className="task-detail-item">
           <button onClick={() => void download(file.id, file.fileName)}>{file.fileName}</button>

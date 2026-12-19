@@ -1,5 +1,6 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client.js';
+import { isTerminalList } from './task-workflow.js';
 
 type Resource = { boardId: string } | { listId: string } | { cardId: string };
 
@@ -33,5 +34,16 @@ export async function lockTaskBoard(
   `);
   if (!board) throw new NotFoundException();
   if (board.is_archived && !allowArchived) throw new ConflictException('Board is archived');
+  // Read after acquiring the board lock: concurrent completion cannot race a mutation.
+  if ('cardId' in resource) {
+    const card = await tx.card.findFirst({
+      where: { id: resource.cardId, list: { boardId } },
+      select: { completedAt: true, list: { select: { name: true } } },
+    });
+    if (!card) throw new NotFoundException();
+    if (card.completedAt || isTerminalList(card.list.name)) {
+      throw new ConflictException('Công việc đã hoàn thành và bị khóa');
+    }
+  }
   return boardId;
 }

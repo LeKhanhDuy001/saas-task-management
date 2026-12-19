@@ -1,5 +1,5 @@
 import type { FormEvent } from 'react'
-import type { Board, TaskList } from './task-data'
+import { isTerminalList, type Board, type TaskList } from './task-data'
 
 type Props = {
   board?: Board
@@ -98,25 +98,26 @@ export function ProjectSettings({
                     aria-label={`Tên cột ${list.name}`}
                     name="name"
                     defaultValue={list.name}
+                    disabled={isTerminalList(list.name)}
                     required
                   />
-                  <button className="task-button">Đổi tên</button>
+                  <button className="task-button" disabled={isTerminalList(list.name)}>Đổi tên</button>
                   <button
                     type="button"
                     className="task-button"
                     aria-label={`Chuyển ${list.name} sang trước`}
-                    disabled={index === 0}
+                    disabled={index === 0 || isTerminalList(list.name)}
                     onClick={() => onMoveList(list.id, -1)}
                   >←</button>
                   <button
                     type="button"
                     className="task-button"
                     aria-label={`Chuyển ${list.name} sang sau`}
-                    disabled={index === lists.length - 1}
+                    disabled={index === lists.length - 1 || isTerminalList(list.name) || isTerminalList(lists[index + 1]?.name ?? '')}
                     onClick={() => onMoveList(list.id, 1)}
                   >→</button>
                   {onArchiveList && <button type="button" className="task-button"
-                    onClick={() => onArchiveList(list.id)}>Lưu trữ cột</button>}
+                    disabled={isTerminalList(list.name)} onClick={() => onArchiveList(list.id)}>Lưu trữ cột</button>}
                 </form>
               ))}
               <form
