@@ -1,5 +1,5 @@
 import { apiRequest } from '../../lib/api-client'
-import type { Board, TaskCard, TaskDraft, TaskList } from './task-data'
+import { isTerminalList, type Board, type TaskCard, type TaskDraft, type TaskList } from './task-data'
 
 type Page<T> = { items: T[]; page: number; pageSize: number; total: number }
 type BoardRow = { id: string; workspaceId: string; name: string; isArchived: boolean }
@@ -42,16 +42,16 @@ export function workspaceTaskApi(workspaceId: string) {
         apiRequest<ListRow[]>(`${root}/boards/${boardId}/lists`, { signal }),
         allPages<CardRow>(`${root}/cards?boardId=${boardId}`, signal),
       ])
-      const colors: TaskList['status'][] = ['todo', 'doing', 'review', 'done']
+      const colors: TaskList['status'][] = ['todo', 'doing', 'review']
       const lists: TaskList[] = columns.filter((row) => !row.isArchived).map((row, index) => ({
-        ...row, status: colors[index] ?? 'todo',
+        ...row, status: isTerminalList(row.name) ? 'done' : colors[index] ?? 'todo',
       }))
       const cards: TaskCard[] = rows.filter((row) => !row.isArchived).map((row) => ({
         ...row,
         number: row.id.slice(0, 8),
         description: row.description ?? '',
         dueDate: row.dueDate?.slice(0, 10) ?? '',
-        completed: Boolean(row.completedAt),
+        completed: Boolean(row.completedAt) || lists.some((list) => list.id === row.listId && list.status === 'done'),
         assignee: row.members.map(({ user }) => user.fullName).join(', '),
         memberIds: row.members.map(({ user }) => user.id),
       }))
@@ -71,17 +71,19 @@ export function workspaceTaskApi(workspaceId: string) {
         description: draft.description || null,
         dueDate: draft.dueDate ? draft.dueDate + 'T00:00:00.000Z' : null,
         listId: draft.listId,
+        transitionNote: editing ? draft.transitionNote : undefined,
+        expectedListId: editing ? draft.expectedListId : undefined,
       }
       return editing
         ? write(`${root}/cards/${draft.id}`, 'PATCH', body)
-        : write(`${root}/lists/${draft.listId}/cards`, 'POST', body)
+        : write(`${root}/lists/${draft.listId}/cards`, 'POST', { ...body, assigneeIds: draft.assigneeIds })
     },
-    moveCard: (id: string, listId: string, order: { cardId: string; after: boolean } | undefined) =>
-      write(`${root}/cards/${id}/move/${listId}`, 'POST', { order: order ?? null }),
+    moveCard: (id: string, listId: string, order: { cardId: string; after: boolean } | undefined,
+      transitionNote?: string, expectedListId?: string) =>
+      write(`${root}/cards/${id}/move/${listId}`, 'POST', {
+        order: order ?? null, transitionNote, expectedListId,
+      }),
     archiveCard: (id: string) => write(root + '/cards/' + id, 'PATCH', { isArchived: true }),
     deleteCard: (id: string) => write(`${root}/cards/${id}`, 'DELETE'),
-    complete: (id: string, completed: boolean) => write(
-      `${root}/cards/${id}`, 'PATCH', { completedAt: completed ? new Date().toISOString() : null },
-    ),
   }
 }
