@@ -4,6 +4,7 @@ import { isTerminalList, type Board, type TaskList } from './task-data'
 type Props = {
   board?: Board
   lists: TaskList[]
+  archivedLists?: TaskList[]
   canManage: boolean
   onAddBoard: (name: string) => void
   onUpdateBoard: (board: Board) => void
@@ -11,6 +12,8 @@ type Props = {
   onAddList: (name: string) => void
   onRenameList: (id: string, name: string) => void
   onArchiveList?: (id: string) => void
+  onRestoreList?: (id: string) => void
+  onDeleteList?: (id: string) => void
   onMoveList: (id: string, direction: -1 | 1) => void
 }
 
@@ -86,9 +89,49 @@ function ProjectDeletion({ board, onDelete }: {
   )
 }
 
+function ColumnActions({ list, onDelete, onArchive, onRestore }: {
+  list: TaskList
+  onDelete?: (id: string) => void
+  onArchive?: (id: string) => void
+  onRestore?: (id: string) => void
+}) {
+  const terminal = isTerminalList(list.name)
+  const protectedList = list.isDefault === true || terminal
+  const canDelete = !protectedList && list.canDelete === true
+  const reason = protectedList
+    ? 'Cột mặc định hoặc kết thúc — không thể xóa'
+    : list.cardCount === undefined
+      ? 'Chưa xác minh điều kiện xóa'
+      : list.cardCount > 0 ? `${list.cardCount} công việc (gồm cả lưu trữ) — không thể xóa` : 'Không có công việc'
+
+  return (
+    <div className="task-column-settings-actions">
+      {onDelete && <small className="task-column-settings-hint">{reason}</small>}
+      {onArchive && (
+        <button type="button" className="task-button" disabled={protectedList}
+          onClick={() => onArchive(list.id)}>Lưu trữ cột</button>
+      )}
+      {onRestore && (
+        <button type="button" className="task-button" disabled={terminal}
+          onClick={() => onRestore(list.id)}>Khôi phục cột</button>
+      )}
+      {onDelete && (
+        <button type="button" className="task-button task-button-danger" disabled={!canDelete}
+          aria-label={`Xóa cột ${list.name}`} title={reason}
+          onClick={() => {
+            if (canDelete && window.confirm(`Xóa vĩnh viễn cột "${list.name}"? Không thể khôi phục.`)) {
+              onDelete(list.id)
+            }
+          }}>Xóa cột</button>
+      )}
+    </div>
+  )
+}
+
 export function ProjectSettings({
   board,
   lists,
+  archivedLists = [],
   canManage,
   onAddBoard,
   onUpdateBoard,
@@ -96,6 +139,8 @@ export function ProjectSettings({
   onAddList,
   onRenameList,
   onArchiveList,
+  onRestoreList,
+  onDeleteList,
   onMoveList,
 }: Props) {
   if (!canManage) {
@@ -104,7 +149,7 @@ export function ProjectSettings({
 
   return (
     <div className="task-settings">
-      <form className="task-inline-form" onSubmit={(event) => submitName(event, onAddBoard, true)}>
+      <form className="task-inline-form" onSubmit={(event) => submitName(event, onAddBoard)}>
         <label className="task-field">
           Tên dự án mới
           <input name="name" required />
@@ -153,36 +198,36 @@ export function ProjectSettings({
             <section className="task-settings-lists">
               <h3>Các cột</h3>
               {lists.map((list, index) => (
-                <form
-                  key={list.id}
-                  className="task-inline-form"
-                  onSubmit={(event) => submitName(event, (name) => onRenameList(list.id, name))}
-                >
-                  <input
-                    aria-label={`Tên cột ${list.name}`}
-                    name="name"
-                    defaultValue={list.name}
-                    disabled={isTerminalList(list.name)}
-                    required
-                  />
-                  <button className="task-button" disabled={isTerminalList(list.name)}>Đổi tên</button>
-                  <button
-                    type="button"
-                    className="task-button"
-                    aria-label={`Chuyển ${list.name} sang trước`}
-                    disabled={index === 0 || isTerminalList(list.name)}
-                    onClick={() => onMoveList(list.id, -1)}
-                  >←</button>
-                  <button
-                    type="button"
-                    className="task-button"
-                    aria-label={`Chuyển ${list.name} sang sau`}
-                    disabled={index === lists.length - 1 || isTerminalList(list.name) || isTerminalList(lists[index + 1]?.name ?? '')}
-                    onClick={() => onMoveList(list.id, 1)}
-                  >→</button>
-                  {onArchiveList && <button type="button" className="task-button"
-                    disabled={isTerminalList(list.name)} onClick={() => onArchiveList(list.id)}>Lưu trữ cột</button>}
-                </form>
+                <div className="task-column-settings-row" key={list.id}>
+                  <form
+                    className="task-inline-form"
+                    onSubmit={(event) => submitName(event, (name) => onRenameList(list.id, name))}
+                  >
+                    <input
+                      aria-label={`Tên cột ${list.name}`}
+                      name="name"
+                      defaultValue={list.name}
+                      disabled={isTerminalList(list.name)}
+                      required
+                    />
+                    <button className="task-button" disabled={isTerminalList(list.name)}>Đổi tên</button>
+                    <button
+                      type="button"
+                      className="task-button"
+                      aria-label={`Chuyển ${list.name} sang trước`}
+                      disabled={index === 0 || isTerminalList(list.name)}
+                      onClick={() => onMoveList(list.id, -1)}
+                    >←</button>
+                    <button
+                      type="button"
+                      className="task-button"
+                      aria-label={`Chuyển ${list.name} sang sau`}
+                      disabled={index === lists.length - 1 || isTerminalList(list.name) || isTerminalList(lists[index + 1]?.name ?? '')}
+                      onClick={() => onMoveList(list.id, 1)}
+                    >→</button>
+                  </form>
+                  <ColumnActions list={list} onDelete={onDeleteList} onArchive={onArchiveList} />
+                </div>
               ))}
               <form
                 className="task-inline-form"
@@ -194,6 +239,17 @@ export function ProjectSettings({
                 </label>
                 <button className="task-button">Thêm cột</button>
               </form>
+              {archivedLists.length > 0 && (
+                <>
+                  <h3>Các cột đã lưu trữ</h3>
+                  {archivedLists.map((list) => (
+                    <div className="task-column-settings-row" key={list.id}>
+                      <strong>{list.name}</strong>
+                      <ColumnActions list={list} onDelete={onDeleteList} onRestore={onRestoreList} />
+                    </div>
+                  ))}
+                </>
+              )}
             </section>
           )}
         </>

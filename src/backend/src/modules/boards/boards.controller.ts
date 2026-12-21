@@ -1,5 +1,6 @@
 import { TaskQuotaService } from '../task-access/task-quota.service.js';
 import { lockTaskBoard } from '../task-access/task-board-lock.js';
+import { assertUniqueBoardName } from '../task-access/task-names.js';
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { optionalText, taskFlag, taskPage, taskText } from '../task-access/task-input.js';
@@ -59,13 +60,15 @@ export class BoardsController {
     @Body() body: Record<string, unknown> | undefined,
   ) {
     const createdBy = actor.id;
+    const name = taskText(body?.name, 'name');
     return this.prisma.$transaction(async (tx) => {
+      await assertUniqueBoardName(tx, workspaceId, name);
       await this.quota.board(tx, workspaceId);
       return tx.board.create({
-        data: { workspaceId, createdBy, name: taskText(body?.name, 'name'), description: optionalText(body?.description, 'description'),
+        data: { workspaceId, createdBy, name, description: optionalText(body?.description, 'description'),
           lists: body?.defaultLists === true ? { create: [
-            { name: 'Cần làm', position: 1 }, { name: 'Đang làm', position: 2 },
-            { name: 'Chờ duyệt', position: 3 }, { name: 'Hoàn thành', position: 4 },
+            { name: 'Cần làm', position: 1, isDefault: true }, { name: 'Đang làm', position: 2, isDefault: true },
+            { name: 'Chờ duyệt', position: 3, isDefault: true }, { name: 'Hoàn thành', position: 4, isDefault: true },
           ] } : undefined,
         },
       });
@@ -81,14 +84,19 @@ export class BoardsController {
   ) {
     return this.prisma.$transaction(async (tx) => {
       await lockTaskBoard(tx, workspaceId, { boardId: id }, body?.isArchived === false);
-      if (body?.isArchived === false) {
-        const current = await tx.board.findUniqueOrThrow({ where: { id } });
-        if (current.isArchived) await this.quota.board(tx, workspaceId);
+      const current = await tx.board.findUniqueOrThrow({ where: { id } });
+      const name = body?.name === undefined ? undefined : taskText(body.name, 'name');
+      // Do not block unrelated edits to pre-existing duplicate records.
+      if (name !== undefined && name !== current.name) {
+        await assertUniqueBoardName(tx, workspaceId, name, id);
+      }
+      if (body?.isArchived === false && current.isArchived) {
+        await this.quota.board(tx, workspaceId);
       }
       const [board] = await tx.board.updateManyAndReturn({
         where: { id, workspaceId, ...(body?.isArchived === false ? {} : { isArchived: false }) },
         data: {
-          name: body?.name === undefined ? undefined : taskText(body.name, 'name'),
+          name,
           description: optionalText(body?.description, 'description'),
           background: body?.background === null ? null : body?.background === undefined ? undefined : taskText(body.background, 'background'),
           isArchived: body?.isArchived === undefined ? undefined : taskFlag(body.isArchived, 'isArchived'),

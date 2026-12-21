@@ -184,6 +184,7 @@ model List {
   name       String   @db.VarChar(255)
   position   Decimal  @default(0) @db.Decimal(18, 6)
   isArchived Boolean  @default(false) @map("is_archived")
+  isDefault  Boolean  @default(false) @map("is_default")
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 

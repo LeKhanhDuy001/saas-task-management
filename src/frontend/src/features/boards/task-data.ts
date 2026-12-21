@@ -14,6 +14,9 @@ export type TaskList = {
   boardId: string
   name: string
   status: Status
+  isDefault?: boolean
+  cardCount?: number
+  canDelete?: boolean
 }
 
 export type TaskDraft = {
@@ -54,6 +57,7 @@ export function makeLists(boardId: string): TaskList[] {
     boardId,
     name,
     status,
+    isDefault: true,
   }))
 }
 
