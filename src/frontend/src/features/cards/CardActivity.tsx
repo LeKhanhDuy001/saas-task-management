@@ -146,7 +146,7 @@ export function CardActivity({ cardId, workspace, members, userId, readOnly, onM
 
   return (
     <fieldset className="task-detail-section" disabled={busy}>
-      {error && <p role="alert">{error} <button onClick={() => refresh((n) => n + 1)}>Thử lại</button></p>}
+      {error && <div role="alert" className="task-alert">{error} <button type="button" className="task-button" onClick={() => refresh((n) => n + 1)}>Thử lại</button></div>}
       {detail && <>
         <h3>Người phụ trách</h3>
         {members.map((member) => {

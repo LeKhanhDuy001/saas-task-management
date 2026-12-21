@@ -89,6 +89,10 @@ describe.skipIf(process.env.TV2_TEST_LOCAL !== '1')('Task API on local PostgreSQ
     await api.post(`${cardPath}/move/${String(second.body.id)}`).set(...owner).send({ position: 1, transitionNote: 'Unassigned' }).expect(409);
     await api.patch(cardPath).set(...owner).send({ listId: second.body.id, description: 'Description', transitionNote: 'Unassigned' }).expect(409);
     await api.put(`${cardPath}/members/${ownerId}`).set(...owner).expect(200);
+    await api.delete(cardPath).set(...owner).expect(409).expect((result) => {
+      expect(result.body.message).toBe('Không thể xóa công việc đã có người phụ trách');
+    });
+    await api.get(cardPath).set(...owner).expect(200);
     await api.post(`${cardPath}/move/${String(second.body.id)}`).set(...owner).send({ position: 1 }).expect(409);
     const comment = await api.post(`${cardPath}/comments`).set(...owner).send({ content: 'Fixture comment' }).expect(201);
     // Existing comments and descriptions do not replace a fresh transition note.
@@ -128,8 +132,42 @@ describe.skipIf(process.env.TV2_TEST_LOCAL !== '1')('Task API on local PostgreSQ
     await api.get(cardPath).set(...owner).expect(200).expect((result) => {
       expect(result.body.comments[0].content).toBe('Updated');
     });
-    await api.delete(cardPath).set(...owner).expect(204);
-    await api.get(cardPath).set(...owner).expect(404);
+    // A task outside the first column is protected even after unassigning it.
+    await api.delete(cardPath).set(...owner).expect(409).expect((result) => {
+      expect(result.body.message).toBe('Chỉ được xóa công việc ở trạng thái đầu tiên');
+    });
+    await api.delete(`${cardPath}/members/${ownerId}`).set(...owner).expect(204);
+    await api.delete(cardPath).set(...owner).expect(409);
+    await api.get(cardPath).set(...owner).expect(200).expect((result) => {
+      expect(result.body.listId).toBe(second.body.id);
+      expect(result.body.members).toHaveLength(0);
+      expect(result.body.comments).toHaveLength(2);
+    });
+    const deletable = await api.post(todoPath).set(...owner)
+      .send({ title: 'Unassigned first-column task', dueDate }).expect(201);
+    const deletablePath = `${path}/cards/${String(deletable.body.id)}`;
+    await api.delete(deletablePath).expect(401);
+    await api.delete(deletablePath).set(...owner).expect(204);
+    await api.get(deletablePath).set(...owner).expect(404);
+
+    // Concurrent assignment and deletion are serialized on the board lock.
+    const race = await api.post(todoPath).set(...owner)
+      .send({ title: 'Delete assignment race', dueDate }).expect(201);
+    const racePath = `${path}/cards/${String(race.body.id)}`;
+    const [assignment, deletion] = await Promise.all([
+      api.put(`${racePath}/members/${ownerId}`).set(...owner),
+      api.delete(racePath).set(...owner),
+    ]);
+    expect([[200, 409], [404, 204]]).toContainEqual([assignment.status, deletion.status]);
+    if (assignment.status === 200) {
+      await api.get(racePath).set(...owner).expect(200).expect((result) => {
+        expect(result.body.members).toEqual([{ userId: ownerId }]);
+      });
+      await api.delete(`${racePath}/members/${ownerId}`).set(...owner).expect(204);
+      await api.delete(racePath).set(...owner).expect(204);
+    } else {
+      await api.get(racePath).set(...owner).expect(404);
+    }
 
     const assigned = await api.post(todoPath).set(...owner).send({
       title: 'Assigned on creation', description: 'Ready', dueDate, assigneeIds: [ownerId],
@@ -151,6 +189,8 @@ describe.skipIf(process.env.TV2_TEST_LOCAL !== '1')('Task API on local PostgreSQ
     await api.patch(assignedPath).set(...owner).send({ listId: done.body.id, transitionNote: 'Skip' }).expect(409);
     await api.patch(assignedPath).set(...owner).send({ listId: review.body.id }).expect(409);
     await api.patch(assignedPath).set(...owner).send({ listId: review.body.id, transitionNote: 'Request review' }).expect(200);
+    await api.delete(assignedPath).set(...owner).expect(409);
+    await api.get(assignedPath).set(...owner).expect(200);
     await api.patch(assignedPath).set(...owner).send({ listId: first.body.id, transitionNote: 'Skip back' }).expect(409);
     await api.post(`${assignedPath}/move/${String(second.body.id)}`).set(...owner).send({
       position: 1, transitionNote: 'Rework',
@@ -246,6 +286,10 @@ describe.skipIf(process.env.TV2_TEST_LOCAL !== '1')('Task API on local PostgreSQ
       }).expect(201);
       const otherPath = `${path}/cards/${String(otherCard.body.id)}`;
       await api.post(`${otherPath}/move/${String(listsRes.body[1].id)}`).set(...member).send({ position: 1, transitionNote: 'Not my task' }).expect(403);
+      await api.delete(otherPath).set(...member).expect(403);
+      await api.delete(otherPath).set(...owner).expect(409);
+      await api.delete(`${otherPath}/members/${ownerId}`).set(...owner).expect(204);
+      await api.delete(otherPath).set(...member).expect(403);
       await api.delete(otherPath).set(...owner).expect(204);
 
       // Admin has the same assignment privilege as Owner within this workspace.
@@ -261,6 +305,8 @@ describe.skipIf(process.env.TV2_TEST_LOCAL !== '1')('Task API on local PostgreSQ
         await api.get(adminPath).set(...owner).expect(200).expect((result) => {
           expect(result.body.members).toEqual([{ userId: ownerId }]);
         });
+        await api.delete(adminPath).set(...member).expect(409);
+        await api.delete(`${adminPath}/members/${ownerId}`).set(...member).expect(204);
         await api.delete(adminPath).set(...member).expect(204);
       } finally {
         await prisma.workspaceMember.update({
@@ -460,6 +506,182 @@ describe.skipIf(process.env.TV2_TEST_LOCAL !== '1')('Task API on local PostgreSQ
       await prisma.subscription.deleteMany({ where: { workspaceId: deletionWorkspace } });
       await prisma.workspace.deleteMany({ where: { id: deletionWorkspace } });
       await prisma.user.deleteMany({ where: { id: { in: [adminId, memberId] } } });
+    }
+  }, 20_000);
+
+  it('enforces project and task names within their own scopes, including concurrent writes', async () => {
+    const api = request(app.getHttpServer());
+    const jwt = new JwtService({ secret: getJwtSecret('JWT_ACCESS_SECRET') });
+    const owner = ['Authorization', 'Bearer ' + jwt.sign({ sub: ownerId, type: 'access' }, { expiresIn: '5m' })] as const;
+    const scope = randomUUID();
+    const otherScope = randomUUID();
+    const path = `/api/v1/workspaces/${scope}`;
+    const boardsPath = path + '/boards';
+    const ownerRole = await prisma.role.findUniqueOrThrow({ where: { name: 'Owner' } });
+    try {
+      for (const id of [scope, otherScope]) {
+        await prisma.workspace.create({ data: { id, slug: id, name: 'Names fixture', ownerId } });
+        await prisma.subscription.create({ data: { planId, workspaceId: id, status: 'active' } });
+        await prisma.workspaceMember.create({ data: { workspaceId: id, userId: ownerId, roleId: ownerRole.id } });
+      }
+      const createProject = (name: string) =>
+        api.post(boardsPath).set(...owner).send({ name, defaultLists: true });
+      const projects = await Promise.all([createProject('Test'), createProject('  TEST  ')]);
+      expect(projects.map((result) => result.status).sort()).toEqual([201, 409]);
+      const a = projects.find((result) => result.status === 201)!;
+      const duplicateProject = projects.find((result) => result.status === 409)!;
+      expect(duplicateProject.body.message).toBe('Tên dự án đã tồn tại trong Workspace.');
+      const aId = String(a.body.id);
+      const aName = String(a.body.name);
+      const b = await createProject('Another project').expect(201);
+      const bId = String(b.body.id);
+      await api.patch(boardsPath + '/' + bId).set(...owner).send({ name: ' test ' }).expect(409);
+      await api.patch(boardsPath + '/' + aId).set(...owner).send({ name: aName, description: 'Updated' }).expect(200);
+      await api.post(`/api/v1/workspaces/${otherScope}/boards`).set(...owner)
+        .send({ name: 'Test' }).expect(201);
+
+      // Existing duplicates are preserved, and unrelated updates still work.
+      await prisma.board.update({ where: { id: bId }, data: { name: aName } });
+      await api.patch(boardsPath + '/' + bId).set(...owner)
+        .send({ name: aName, description: 'Legacy duplicate' }).expect(200);
+      await api.patch(boardsPath + '/' + bId).set(...owner).send({ name: 'Another project' }).expect(200);
+      await api.patch(boardsPath + '/' + bId).set(...owner).send({ isArchived: true }).expect(200);
+      await createProject(' ANOTHER PROJECT ').expect(409);
+      await api.patch(boardsPath + '/' + bId).set(...owner).send({ isArchived: false }).expect(200);
+
+      const aLists = await prisma.list.findMany({ where: { boardId: aId }, orderBy: { position: 'asc' } });
+      const bFirst = await prisma.list.findFirstOrThrow({ where: { boardId: bId }, orderBy: { position: 'asc' } });
+      const createTask = (listId: string, title: string) =>
+        api.post(`${path}/lists/${listId}/cards`).set(...owner)
+          .send({ title, dueDate: futureDueDate(), assigneeIds: [ownerId] });
+      const tasks = await Promise.all([
+        createTask(aLists[0].id, 'Task 1'),
+        createTask(aLists[0].id, '  TASK 1  '),
+      ]);
+      expect(tasks.map((result) => result.status).sort()).toEqual([201, 409]);
+      const task = tasks.find((result) => result.status === 201)!;
+      expect(tasks.find((result) => result.status === 409)!.body.message)
+        .toBe('Tên công việc đã tồn tại trong dự án.');
+      const taskId = String(task.body.id);
+      const taskTitle = String(task.body.title);
+      const taskPath = `${path}/cards/${taskId}`;
+      // Uniqueness applies across columns, not just the first status.
+      await api.post(`${taskPath}/move/${aLists[1].id}`).set(...owner)
+        .send({ position: 1, transitionNote: 'Start' }).expect(200);
+      await createTask(aLists[0].id, 'task 1').expect(409);
+      await createTask(bFirst.id, 'task 1').expect(201);
+      const secondTask = await createTask(aLists[0].id, 'Task 2').expect(201);
+      const secondId = String(secondTask.body.id);
+      const secondPath = `${path}/cards/${secondId}`;
+      await api.patch(secondPath).set(...owner).send({ title: ' Task 1 ' }).expect(409);
+      await api.patch(taskPath).set(...owner).send({ title: taskTitle, description: 'Updated' }).expect(200);
+      // Legacy duplicates must not prevent editing the description or resolving the duplicate.
+      await prisma.card.update({ where: { id: secondId }, data: { title: taskTitle } });
+      await api.patch(secondPath).set(...owner)
+        .send({ title: taskTitle, description: 'Legacy duplicate' }).expect(200);
+      await api.patch(secondPath).set(...owner).send({ title: 'Task 2' }).expect(200);
+      await api.patch(secondPath).set(...owner).send({ isArchived: true }).expect(200);
+      await createTask(aLists[0].id, ' TASK 2 ').expect(409);
+      await api.patch(secondPath).set(...owner).send({ isArchived: false }).expect(200);
+      await api.delete(secondPath).set(...owner).expect(409);
+      await api.delete(`${secondPath}/members/${ownerId}`).set(...owner).expect(204);
+      await api.delete(secondPath).set(...owner).expect(204);
+      await createTask(aLists[0].id, 'Task 2').expect(201);
+    } finally {
+      await prisma.subscription.deleteMany({ where: { workspaceId: { in: [scope, otherScope] } } });
+      await prisma.workspace.deleteMany({ where: { id: { in: [scope, otherScope] } } });
+    }
+  }, 20_000);
+
+  it('only deletes empty custom columns and serializes deletion with card creation', async () => {
+    const api = request(app.getHttpServer());
+    const jwt = new JwtService({ secret: getJwtSecret('JWT_ACCESS_SECRET') });
+    const bearer = (id: string) => 'Bearer ' + jwt.sign({ sub: id, type: 'access' }, { expiresIn: '5m' });
+    const owner = ['Authorization', bearer(ownerId)] as const;
+    const member = ['Authorization', bearer(outsiderId)] as const;
+    const scope = randomUUID();
+    const path = `/api/v1/workspaces/${scope}`;
+    const ownerRole = await prisma.role.findUniqueOrThrow({ where: { name: 'Owner' } });
+    const memberRole = await prisma.role.upsert({ where: { name: 'Member' }, create: { name: 'Member' }, update: {} });
+    try {
+      await prisma.workspace.create({ data: { id: scope, slug: scope, name: 'Column fixture', ownerId } });
+      await prisma.subscription.create({ data: { planId, workspaceId: scope, status: 'active' } });
+      await prisma.workspaceMember.createMany({ data: [
+        { workspaceId: scope, userId: ownerId, roleId: ownerRole.id },
+        { workspaceId: scope, userId: outsiderId, roleId: memberRole.id },
+      ] });
+      const board = await api.post(path + '/boards').set(...owner)
+        .send({ name: 'Columns', defaultLists: true }).expect(201);
+      const boardId = String(board.body.id);
+      const listsPath = `${path}/boards/${boardId}/lists`;
+      const initial = await api.get(listsPath).set(...owner).expect(200);
+      expect(initial.body).toHaveLength(4);
+      for (const column of initial.body as { id: string; isDefault: boolean; canDelete: boolean; cardCount: number }[]) {
+        expect(column).toMatchObject({ isDefault: true, canDelete: false, cardCount: 0 });
+        await api.delete(listsPath + '/' + column.id).set(...owner).expect(409);
+      }
+      const defaultId = String(initial.body[0].id);
+      await api.patch(listsPath + '/' + defaultId).set(...owner)
+        .send({ name: 'Renamed default', isDefault: false }).expect(200);
+      await api.patch(listsPath + '/' + defaultId).set(...owner)
+        .send({ direction: 1 }).expect(200);
+      await api.delete(listsPath + '/' + defaultId).set(...owner).expect(409);
+      await api.patch(listsPath + '/' + defaultId).set(...owner).send({ isArchived: true }).expect(409);
+      expect((await prisma.list.findUniqueOrThrow({ where: { id: defaultId } })).isDefault).toBe(true);
+
+      const created = await api.post(listsPath).set(...owner).send({ name: 'Custom', position: 0 }).expect(201);
+      const columnId = String(created.body.id);
+      const columnPath = listsPath + '/' + columnId;
+      expect(created.body.isDefault).toBe(false);
+      const assertColumn = async (canDelete: boolean, cardCount: number) => {
+        const result = await api.get(listsPath).set(...owner).expect(200);
+        expect((result.body as { id: string }[]).find((item) => item.id === columnId))
+          .toMatchObject({ canDelete, cardCount, isDefault: false });
+      };
+      await assertColumn(true, 0);
+      await api.delete(columnPath).expect(401);
+      await api.delete(columnPath).set(...member).expect(403);
+      await api.delete(listsPath + '/' + randomUUID()).set(...owner).expect(404);
+
+      const card = await api.post(`${path}/lists/${columnId}/cards`).set(...owner)
+        .send({ title: 'Work in custom column', dueDate: futureDueDate() }).expect(201);
+      const cardPath = `${path}/cards/${String(card.body.id)}`;
+      await assertColumn(false, 1);
+      await api.delete(columnPath).set(...owner).expect(409);
+      await api.patch(cardPath).set(...owner).send({ isArchived: true }).expect(200);
+      await assertColumn(false, 1);
+      await api.delete(columnPath).set(...owner).expect(409);
+      await api.patch(columnPath).set(...owner).send({ isArchived: true }).expect(200);
+      await api.delete(columnPath).set(...owner).expect(409);
+      await api.patch(columnPath).set(...owner).send({ isArchived: false }).expect(200);
+      await api.patch(cardPath).set(...owner).send({ isArchived: false }).expect(200);
+      await api.delete(cardPath).set(...owner).expect(204);
+      await assertColumn(true, 0);
+      await api.patch(columnPath).set(...owner).send({ isArchived: true }).expect(200);
+      await api.delete(columnPath).set(...owner).expect(204);
+      expect(await prisma.list.findUnique({ where: { id: columnId } })).toBeNull();
+      expect(await prisma.list.count({ where: { boardId, isDefault: true } })).toBe(4);
+
+      // Concurrent creation/deletion may succeed in either order, but never both.
+      const race = await api.post(listsPath).set(...owner).send({ name: 'Race column', position: 0 }).expect(201);
+      const raceId = String(race.body.id);
+      const [creation, deletion] = await Promise.all([
+        api.post(`${path}/lists/${raceId}/cards`).set(...owner).send({ title: 'Race work', dueDate: futureDueDate() }),
+        api.delete(listsPath + '/' + raceId).set(...owner),
+      ]);
+      expect([[201, 409], [404, 204]]).toContainEqual([creation.status, deletion.status]);
+      if (creation.status === 201) {
+        expect(await prisma.card.findUnique({ where: { id: String(creation.body.id) } })).not.toBeNull();
+      } else {
+        expect(await prisma.list.findUnique({ where: { id: raceId } })).toBeNull();
+      }
+
+      // The default columns remain protected even if the project is archived.
+      await api.patch(`${path}/boards/${boardId}`).set(...owner).send({ isArchived: true }).expect(200);
+      await api.delete(listsPath + '/' + defaultId).set(...owner).expect(409);
+    } finally {
+      await prisma.subscription.deleteMany({ where: { workspaceId: scope } });
+      await prisma.workspace.deleteMany({ where: { id: scope } });
     }
   }, 20_000);
 });
