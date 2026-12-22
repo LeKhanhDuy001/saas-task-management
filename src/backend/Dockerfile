@@ -1,11 +1,32 @@
-# Build stage
-FROM node:24-bookworm-slim AS build
+# Dependencies stage
+FROM node:24-bookworm-slim AS base
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM base AS dependencies
 
 WORKDIR /app
 
 COPY package.json package-lock.json ./
 
 RUN npm ci
+
+# Dedicated database migration stage
+FROM dependencies AS migration
+
+ENV NODE_ENV=production
+
+COPY --chown=node:node prisma ./prisma
+COPY --chown=node:node prisma7.config.ts ./prisma7.config.ts
+
+USER node
+
+CMD ["sh", "-c", ": \"${DIRECT_URL:?DIRECT_URL is required for database migration}\"; exec ./node_modules/.bin/prisma migrate deploy --config prisma7.config.ts"]
+
+# Build stage
+FROM dependencies AS build
 
 COPY . .
 
@@ -14,7 +35,7 @@ RUN npm run build
 RUN npm prune --omit=dev
 
 # Runtime stage
-FROM node:24-bookworm-slim AS runtime
+FROM base AS runtime
 
 WORKDIR /app
 
