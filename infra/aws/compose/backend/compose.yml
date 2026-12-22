@@ -1,0 +1,48 @@
+name: taskflow-cloud-backend
+
+services:
+  backend:
+    image: "${BACKEND_IMAGE:?BACKEND_IMAGE is required}"
+
+    restart: unless-stopped
+
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+
+      DATABASE_URL: "${DATABASE_URL:?DATABASE_URL is required}"
+
+      JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?}"
+      JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?}"
+
+      APP_WEB_URL: "${APP_WEB_URL:?}"
+      AUTH_BROWSER_ORIGINS: "${APP_WEB_URL:?}"
+      CORS_ORIGINS: "${APP_WEB_URL:?}"
+
+      STRIPE_SECRET_KEY: "${STRIPE_SECRET_KEY:?}"
+      STRIPE_WEBHOOK_SECRET: "${STRIPE_WEBHOOK_SECRET:?}"
+      STRIPE_PORTAL_CONFIGURATION_ID: "${STRIPE_PORTAL_CONFIGURATION_ID:-}"
+
+      AWS_REGION: "${AWS_REGION:-ap-southeast-1}"
+      SES_FROM_EMAIL: "${SES_FROM_EMAIL:?}"
+      SES_FROM_NAME: TaskFlow
+
+      WEBHOOK_WORKER_ENABLED: "${WEBHOOK_WORKER_ENABLED:-false}"
+      WEBHOOK_WORKER_POLL_MS: "5000"
+      WEBHOOK_WORKER_BATCH_SIZE: "5"
+
+    ports:
+      - "${BACKEND_BIND_IP:-127.0.0.1}:3000:3000"
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health/db').then(async r => {if (!r.ok || (await r.json()).status !== 'ok') process.exit(1)}).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 10
+
+    stop_grace_period: 30s

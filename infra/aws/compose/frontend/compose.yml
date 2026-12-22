@@ -1,0 +1,13 @@
+name: taskflow-cloud-frontend
+
+services:
+  frontend:
+    image: "${FRONTEND_IMAGE:?FRONTEND_IMAGE is required}"
+
+    restart: unless-stopped
+
+    environment:
+      API_UPSTREAM: "${API_UPSTREAM:?API_UPSTREAM is required}"
+
+    ports:
+      - "${FRONTEND_BIND_IP:-127.0.0.1}:80:80"
