@@ -16,7 +16,7 @@ export class HealthController {
     return {
       status: result[0]?.result === 1 ? 'ok' : 'error',
       database: 'connected',
-      message: 'NestJS -> Prisma -> Neon PostgreSQL',
+      message: 'NestJS -> Prisma -> PostgreSQL',
     };
   }
 }

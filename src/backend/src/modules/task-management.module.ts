@@ -1,6 +1,7 @@
 import { AttachmentsController, FileTickets, LocalTransferController } from './attachments/attachments.controller.js';
 import { FILE_STORAGE } from './attachments/file-storage.port.js';
-import { LocalFileStorage } from './attachments/local-file-storage.js';
+import { createFileStorage } from './attachments/file-storage.factory.js';
+import { PrismaService } from '../prisma/prisma.service.js';
 import { ENTITLEMENT_PORT } from '../billing/entitlement.port.js';
 import { PrismaEntitlementAdapter } from '../billing/prisma-entitlement.adapter.js';
 import { TaskQuotaService } from './task-access/task-quota.service.js';
@@ -14,7 +15,7 @@ import { AuthModule } from '../auth/auth.module.js';
 import { CardCollaborationController } from './cards/card-collaboration.controller.js';
 
 @Module({
-  providers: [FileTickets, { provide: FILE_STORAGE, useClass: LocalFileStorage }, TaskQuotaService, { provide: ENTITLEMENT_PORT, useClass: PrismaEntitlementAdapter }],
+  providers: [FileTickets, { provide: FILE_STORAGE, useFactory: createFileStorage, inject: [PrismaService] }, TaskQuotaService, { provide: ENTITLEMENT_PORT, useClass: PrismaEntitlementAdapter }],
   imports: [PrismaModule, AuthModule],
   controllers: [
     AttachmentsController, LocalTransferController, BoardsController, ListsController, CardsController, CommentsController, CardCollaborationController,

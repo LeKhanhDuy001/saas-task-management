@@ -1,0 +1,18 @@
+{
+  "Rules": [
+    {
+      "ID": "ExpireTaskFlowStagingUploads",
+      "Status": "Enabled",
+      "Filter": {"Prefix": "staging/"},
+      "Expiration": {"Days": 2},
+      "NoncurrentVersionExpiration": {"NoncurrentDays": 7},
+      "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 2}
+    },
+    {
+      "ID": "RemoveExpiredStagingDeleteMarkers",
+      "Status": "Enabled",
+      "Filter": {"Prefix": "staging/"},
+      "Expiration": {"ExpiredObjectDeleteMarker": true}
+    }
+  ]
+}

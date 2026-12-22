@@ -1,10 +1,9 @@
 import {
   BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException,
-  Get, HttpCode, Inject, Injectable, NotFoundException, Param, ParseUUIDPipe,
-  Post, Put, Req, Res, UseGuards,
+  Get, HttpCode, Inject, NotFoundException, Param, ParseUUIDPipe,
+  Post, Put, Req, Res, ServiceUnavailableException, UseGuards,
 } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { JwtAuthGuard } from '../../auth/guards/jwt-auth.guard.js';
 import { CurrentUser } from '../../common/current-user.decorator.js';
@@ -16,34 +15,12 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import { lockTaskBoard } from '../task-access/task-board-lock.js';
 import { taskText } from '../task-access/task-input.js';
 import { TaskQuotaService } from '../task-access/task-quota.service.js';
-import { FILE_STORAGE, type FileStoragePort } from './file-storage.port.js';
+import { FILE_STORAGE, attachmentKey, MAX_ATTACHMENT_BYTES, type FileStoragePort } from './file-storage.port.js';
+import { FileTickets } from './file-tickets.js';
+import { lockAttachment } from './attachment-lock.js';
+export { FileTickets } from './file-tickets.js';
 
-const MAX_BYTES = 10 * 1024 * 1024;
 const mimeTypes = ['image/jpeg', 'image/png', 'application/pdf', 'text/plain'];
-type Ticket = {
-  id: string; userId: string; workspaceId: string; cardId: string;
-  fileName: string; mimeType: string; fileSize: number;
-};
-
-@Injectable()
-export class FileTickets {
-  private readonly jwt = new JwtService({ secret: randomBytes(32) });
-
-  issue(ticket: Ticket, purpose: 'upload' | 'download') {
-    return this.jwt.sign({ ...ticket, purpose }, { expiresIn: '5m', algorithm: 'HS256' });
-  }
-
-  verify(token: unknown, purpose: 'upload' | 'download'): Ticket {
-    try {
-      if (typeof token !== 'string') throw new Error();
-      const value = this.jwt.verify<Ticket & { purpose: string }>(token, { algorithms: ['HS256'] });
-      if (value.purpose !== purpose) throw new Error();
-      return value;
-    } catch {
-      throw new ForbiddenException('Invalid or expired file URL');
-    }
-  }
-}
 
 @UseGuards(JwtAuthGuard, WorkspaceMemberGuard, WorkspaceRoleGuard)
 @WorkspaceRoles('OWNER', 'ADMIN', 'MEMBER')
@@ -67,7 +44,7 @@ export class AttachmentsController {
     const mimeType = taskText(body?.contentType, 'contentType', 150);
     const fileSize = body?.fileSize;
     if (typeof fileSize !== 'number' || !Number.isSafeInteger(fileSize)
-      || fileSize <= 0 || fileSize > MAX_BYTES || !mimeTypes.includes(mimeType)) {
+      || fileSize <= 0 || fileSize > MAX_ATTACHMENT_BYTES || !mimeTypes.includes(mimeType)) {
       throw new BadRequestException('Unsupported file type or size');
     }
     await this.db.$transaction(async (tx) => {
@@ -80,7 +57,7 @@ export class AttachmentsController {
     }, 'upload');
     return {
       token, uploadUrl: '/api/v1/task-files/' + token,
-      storageKey: `workspaces/${workspaceId}/cards/${cardId}/${id}`,
+      storageKey: attachmentKey(workspaceId, cardId, id),
     };
   }
 
@@ -98,16 +75,21 @@ export class AttachmentsController {
     return this.db.$transaction(async (tx) => {
       await lockTaskBoard(tx, workspaceId, { cardId });
       const { id, fileSize, fileName, mimeType } = ticket;
-      if (await this.storage.size(id) !== fileSize) throw new ConflictException('Upload incomplete');
-      if (!await tx.attachment.findUnique({ where: { id } })) {
+      const key = attachmentKey(workspaceId, cardId, id);
+      await lockAttachment(tx, id);
+      if (await this.storage.size(key) !== fileSize) throw new ConflictException('Upload incomplete');
+      const existing = await tx.attachment.findUnique({ where: { id } });
+      if (existing && (existing.cardId !== cardId || existing.uploadedBy !== actor.id)) throw new ForbiddenException();
+      if (!existing) {
         await this.quota.storage(tx, workspaceId, fileSize);
+        await this.storage.finalize(key, fileSize);
         await tx.attachment.create({ data: {
           id, cardId, fileName, mimeType, fileSize, uploadedBy: actor.id,
-          storageKey: `workspaces/${workspaceId}/cards/${cardId}/${id}`,
+          storageKey: attachmentKey(workspaceId, cardId, id),
         } });
       }
       return { id, cardId, fileName, mimeType, fileSize };
-    });
+    }, { timeout: 60_000 });
   }
 
   @Get(':id/download')
@@ -136,8 +118,9 @@ export class AttachmentsController {
     @Param('cardId', ParseUUIDPipe) cardId: string,
     @Param('id', ParseUUIDPipe) id: string,
   ) {
-    await this.db.$transaction(async (tx) => {
+    const storageKey = await this.db.$transaction(async (tx) => {
       await lockTaskBoard(tx, workspaceId, { cardId });
+      await lockAttachment(tx, id);
       const file = await tx.attachment.findFirst({ where: { id, cardId } });
       if (!file) throw new NotFoundException();
       if (file.uploadedBy !== actor.id) {
@@ -149,8 +132,9 @@ export class AttachmentsController {
         }
       }
       await tx.attachment.delete({ where: { id } });
+      return file.storageKey;
     });
-    await this.storage.remove(id);
+    await this.storage.remove(storageKey);
   }
 }
 
@@ -199,8 +183,9 @@ export class LocalTransferController {
       if (await tx.attachment.findUnique({ where: { id: ticket.id } })) {
         throw new ConflictException('Attachment already confirmed');
       }
-      await this.storage.put(ticket.id, bytes);
-    });
+      await lockAttachment(tx, ticket.id);
+      await this.storage.put(attachmentKey(ticket.workspaceId, ticket.cardId, ticket.id), bytes);
+    }, { timeout: 60_000 });
   }
 
   @Get(':token')
@@ -213,7 +198,8 @@ export class LocalTransferController {
       } } } },
     });
     if (!file) throw new NotFoundException();
-    const bytes = await this.storage.read(ticket.id);
+    const bytes = await this.storage.read(file.storageKey);
+    if (bytes.length !== Number(file.fileSize)) throw new ServiceUnavailableException('Attachment size mismatch');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Cache-Control', 'private, no-store');
     response.attachment(file.fileName).type('application/octet-stream').send(bytes);

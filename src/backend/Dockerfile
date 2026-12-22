@@ -23,7 +23,7 @@ COPY --chown=node:node prisma7.config.ts ./prisma7.config.ts
 
 USER node
 
-CMD ["sh", "-c", ": \"${DIRECT_URL:?DIRECT_URL is required for database migration}\"; exec ./node_modules/.bin/prisma migrate deploy --config prisma7.config.ts"]
+CMD ["sh", "-c", ": \"${DIRECT_URL:?DIRECT_URL is required for database migration}\"; ./node_modules/.bin/prisma migrate deploy --config prisma7.config.ts && exec ./node_modules/.bin/prisma db execute --config prisma7.config.ts --file prisma/cloud-reference-data.sql"]
 
 # Build stage
 FROM dependencies AS build

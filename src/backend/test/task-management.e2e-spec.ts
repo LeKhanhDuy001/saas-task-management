@@ -331,6 +331,7 @@ describe.skipIf(process.env.TV2_TEST_LOCAL !== '1')('Task API on local PostgreSQ
       await api.put(String(presign.body.uploadUrl)).set('Content-Type', 'text/plain').send(payload).expect(204);
       const confirmed = await api.post(`${cardPath}/attachments/confirm`).set(...member).send({ token: presign.body.token }).expect(201);
       await api.post(`${cardPath}/attachments/confirm`).set(...member).send({ token: presign.body.token }).expect(201);
+      await api.put(String(presign.body.uploadUrl)).set('Content-Type', 'text/plain').send(payload).expect(409);
       const attId = String(confirmed.body.id);
 
       // Cross-workspace download rejected (403)
@@ -340,7 +341,10 @@ describe.skipIf(process.env.TV2_TEST_LOCAL !== '1')('Task API on local PostgreSQ
       await api.patch(`${path}/boards/${boardId}`).set(...owner).send({ isArchived: true }).expect(200);
       await api.post(`${cardPath}/comments`).set(...member).send({ content: 'Blocked' }).expect(409);
       const dl = await api.get(`${cardPath}/attachments/${attId}/download`).set(...member).expect(200);
-      await api.get(String(dl.body.downloadUrl)).expect(200);
+      await api.get(String(dl.body.downloadUrl)).expect(200).expect((result) => {
+        expect(result.body).toEqual(payload);
+        expect(result.headers['cache-control']).toBe('private, no-store');
+      });
       await api.patch(`${path}/boards/${boardId}`).set(...owner).send({ isArchived: false }).expect(200);
 
       // Storage quota concurrency (maxStorageMb = 1 MB = 1048576 bytes; two 600KB uploads race)
@@ -362,6 +366,7 @@ describe.skipIf(process.env.TV2_TEST_LOCAL !== '1')('Task API on local PostgreSQ
       // Cleanup uploaded attachments
       const winnerId = String(cA.status === 201 ? cA.body.id : cB.body.id);
       await api.delete(`${cardPath}/attachments/${attId}`).set(...member).expect(204);
+      await api.get(String(dl.body.downloadUrl)).expect(404);
       await api.delete(`${cardPath}/attachments/${winnerId}`).set(...member).expect(204);
     } finally {
       await prisma.card.deleteMany({ where: { createdBy: memberId } });
