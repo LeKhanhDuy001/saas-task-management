@@ -9,3 +9,13 @@ services:
     environment:
       NODE_ENV: production
       DIRECT_URL: "${DIRECT_URL:?DIRECT_URL is required}"
+      TASK_DB_TLS_REQUIRED: "${TASK_DB_TLS_REQUIRED:-true}"
+      TASK_DB_CA_FILE: /run/taskflow/rds/global-bundle.pem
+
+    volumes:
+      - type: bind
+        source: "${RDS_CA_DIR:-./certs}"
+        target: /run/taskflow/rds
+        read_only: true
+        bind:
+          create_host_path: false

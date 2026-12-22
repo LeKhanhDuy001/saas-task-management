@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { isUUID } from 'class-validator';
-import type { FileStoragePort } from './file-storage.port.js';
+import { attachmentId, type FileStoragePort } from './file-storage.port.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
 @Injectable()
@@ -40,7 +40,7 @@ export class LocalFileStorage implements FileStoragePort {
         if (!isUUID(id)) continue;
         const info = await stat(this.path(id)).catch(() => undefined);
         if (!info || Date.now() - info.mtimeMs < 15 * 60_000) continue;
-        if (!await this.db.attachment.count({ where: { id } })) await this.remove(id);
+        if (!await this.db.attachment.count({ where: { id } })) await rm(this.path(id), { force: true });
       }
     } finally {
       this.cleaning = false;
@@ -55,7 +55,8 @@ export class LocalFileStorage implements FileStoragePort {
     return join(this.root, id);
   }
 
-  async put(id: string, bytes: Buffer) {
+  async put(key: string, bytes: Buffer) {
+    const id = attachmentId(key);
     const final = this.path(id);
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     const temporary = this.path(randomUUID());
@@ -70,21 +71,25 @@ export class LocalFileStorage implements FileStoragePort {
     }
   }
 
-  async size(id: string) {
-    return stat(this.path(id)).then((file) => file.size).catch((error: NodeJS.ErrnoException) => {
+  async size(key: string) {
+    return stat(this.path(attachmentId(key))).then((file) => file.size).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error;
       return undefined;
     });
   }
 
-  async read(id: string) {
-    return readFile(this.path(id)).catch((error: NodeJS.ErrnoException) => {
+  async finalize(key: string, expectedBytes: number) {
+    if (await this.size(key) !== expectedBytes) throw new NotFoundException('Upload incomplete');
+  }
+
+  async read(key: string) {
+    return readFile(this.path(attachmentId(key))).catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') throw new NotFoundException();
       throw error;
     });
   }
 
-  async remove(id: string) {
-    await rm(this.path(id), { force: true });
+  async remove(key: string) {
+    await rm(this.path(attachmentId(key)), { force: true });
   }
 }

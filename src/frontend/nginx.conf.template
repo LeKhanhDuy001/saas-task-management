@@ -1,8 +1,23 @@
+# The AWS public ALB terminates HTTPS before forwarding to Nginx.
+# Trust this header only when the EC2 security group restricts ingress to the ALB.
+map $http_x_forwarded_proto $taskflow_forwarded_proto {
+    default $scheme;
+    http http;
+    https https;
+}
+
+# File-transfer URLs contain short-lived bearer tickets. Do not access-log them.
+map $uri $taskflow_loggable {
+    default 1;
+    ~^/api/v1/task-files/ 0;
+}
+
 server {
     listen 80;
     server_name _;
     root /usr/share/nginx/html;
     index index.html;
+    access_log /var/log/nginx/access.log combined if=$taskflow_loggable;
 
     location = /healthz {
         access_log off;
@@ -17,7 +32,7 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Proto $taskflow_forwarded_proto;
         proxy_connect_timeout 5s;
         proxy_read_timeout 60s;
     }

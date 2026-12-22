@@ -14,6 +14,15 @@ services:
 
       JWT_ACCESS_SECRET: "${JWT_ACCESS_SECRET:?}"
       JWT_REFRESH_SECRET: "${JWT_REFRESH_SECRET:?}"
+      TASK_FILE_TICKET_SECRET: "${TASK_FILE_TICKET_SECRET:?}"
+
+      TASK_FILE_STORAGE: "${TASK_FILE_STORAGE:-s3}"
+      TASK_S3_BUCKET: "${TASK_S3_BUCKET:-}"
+      TASK_S3_ORPHAN_CLEANUP_ENABLED: "${TASK_S3_ORPHAN_CLEANUP_ENABLED:-false}"
+
+      TASK_DB_TLS_REQUIRED: "${TASK_DB_TLS_REQUIRED:-true}"
+      TASK_DB_CA_FILE: /run/taskflow/rds/global-bundle.pem
+      TASK_DB_POOL_MAX: "${TASK_DB_POOL_MAX:-10}"
 
       APP_WEB_URL: "${APP_WEB_URL:?}"
       AUTH_BROWSER_ORIGINS: "${APP_WEB_URL:?}"
@@ -26,10 +35,20 @@ services:
       AWS_REGION: "${AWS_REGION:-ap-southeast-1}"
       SES_FROM_EMAIL: "${SES_FROM_EMAIL:?}"
       SES_FROM_NAME: TaskFlow
+      SES_REPLY_TO_EMAIL: "${SES_REPLY_TO_EMAIL:-}"
+      SES_CONFIGURATION_SET: "${SES_CONFIGURATION_SET:-}"
 
       WEBHOOK_WORKER_ENABLED: "${WEBHOOK_WORKER_ENABLED:-false}"
       WEBHOOK_WORKER_POLL_MS: "5000"
       WEBHOOK_WORKER_BATCH_SIZE: "5"
+
+    volumes:
+      - type: bind
+        source: "${RDS_CA_DIR:-./certs}"
+        target: /run/taskflow/rds
+        read_only: true
+        bind:
+          create_host_path: false
 
     ports:
       - "${BACKEND_BIND_IP:-127.0.0.1}:3000:3000"
