@@ -1,0 +1,73 @@
+services:
+  backend:
+    build:
+      context: ./src/backend
+      dockerfile: Dockerfile
+
+    image: taskflow-backend:local
+
+    restart: unless-stopped
+
+    env_file:
+      - ./src/backend/.env
+
+    environment:
+      NODE_ENV: development
+      PORT: "3000"
+      DATABASE_URL: "${TASKFLOW_CONTAINER_DATABASE_URL:?}"
+      DIRECT_URL: "${TASKFLOW_CONTAINER_DATABASE_URL:?}"
+      REDIS_URL: redis://redis:6379
+      APP_WEB_URL: http://localhost:8180
+      AUTH_BROWSER_ORIGINS: http://localhost:8180,http://127.0.0.1:8180
+      CORS_ORIGINS: http://localhost:8180,http://127.0.0.1:8180
+      WEBHOOK_WORKER_ENABLED: "false"
+      TASK_FILES_DIR: /taskflow/files
+
+    user: "${TASKFLOW_LOCAL_UID:?}:${TASKFLOW_LOCAL_GID:?}"
+
+    volumes:
+      - type: bind
+        source: "${TASKFLOW_LOCAL_FILES_DIR:?}"
+        target: "/taskflow/files/${TASKFLOW_FILES_NAMESPACE:?}"
+
+    expose:
+      - "3000"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health/db').then(async r => {if (!r.ok || (await r.json()).status !== 'ok') process.exit(1)}).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 10
+
+  frontend:
+    build:
+      context: ./src/frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_AUTH_API_MODE: api
+        VITE_API_BASE_URL: /api/v1
+
+    image: taskflow-frontend:local
+
+    restart: unless-stopped
+
+    environment:
+      API_UPSTREAM: http://backend:3000
+
+    ports:
+      - "127.0.0.1:8180:80"
+
+    depends_on:
+      backend:
+        condition: service_healthy
