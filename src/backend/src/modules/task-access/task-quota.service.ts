@@ -1,15 +1,14 @@
 import { ConflictException, Inject, Injectable } from '@nestjs/common';
 import { ENTITLEMENT_PORT, type EntitlementPort } from '../../billing/entitlement.port.js';
-import { Prisma } from '../../generated/prisma/client.js';
+import type { Prisma } from '../../generated/prisma/client.js';
+import { lockTaskWorkspace } from './task-names.js';
 
 @Injectable()
 export class TaskQuotaService {
   constructor(@Inject(ENTITLEMENT_PORT) private readonly plans: EntitlementPort) {}
 
   private async limits(tx: Prisma.TransactionClient, workspaceId: string) {
-    await tx.$queryRaw(Prisma.sql`
-      SELECT id FROM workspaces WHERE id = ${workspaceId}::uuid FOR UPDATE
-    `);
+    await lockTaskWorkspace(tx, workspaceId);
     return this.plans.getTaskLimits(workspaceId, tx);
   }
 

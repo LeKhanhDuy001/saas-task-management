@@ -3,7 +3,7 @@ import { isTerminalList, type Board, type TaskCard, type TaskDraft, type TaskLis
 
 type Page<T> = { items: T[]; page: number; pageSize: number; total: number }
 type BoardRow = { id: string; workspaceId: string; name: string; isArchived: boolean; canDelete?: boolean }
-type ListRow = { id: string; boardId: string; name: string; isArchived: boolean }
+type ListRow = { id: string; boardId: string; name: string; isArchived: boolean; isDefault: boolean; cardCount: number; canDelete: boolean }
 type CardRow = {
   id: string
   listId: string
@@ -46,6 +46,9 @@ export function workspaceTaskApi(workspaceId: string) {
       const lists: TaskList[] = columns.filter((row) => !row.isArchived).map((row, index) => ({
         ...row, status: isTerminalList(row.name) ? 'done' : colors[index] ?? 'todo',
       }))
+      const archivedLists: TaskList[] = columns.filter((row) => row.isArchived).map((row) => ({
+        ...row, status: isTerminalList(row.name) ? 'done' : 'todo',
+      }))
       const cards: TaskCard[] = rows.filter((row) => !row.isArchived).map((row) => ({
         ...row,
         number: row.id.slice(0, 8),
@@ -55,7 +58,7 @@ export function workspaceTaskApi(workspaceId: string) {
         assignee: row.members.map(({ user }) => user.fullName).join(', '),
         memberIds: row.members.map(({ user }) => user.id),
       }))
-      return { lists, cards }
+      return { lists, archivedLists, cards }
     },
     addBoard: (name: string) => write<BoardRow>(root + '/boards', 'POST', { name, defaultLists: true }),
     updateBoard: (board: Board) => write(
@@ -67,6 +70,8 @@ export function workspaceTaskApi(workspaceId: string) {
       write(`${root}/boards/${boardId}/lists`, 'POST', { name, position }),
     updateList: (boardId: string, id: string, body: object) =>
       write(`${root}/boards/${boardId}/lists/${id}`, 'PATCH', body),
+    deleteList: (boardId: string, id: string) =>
+      write<void>(`${root}/boards/${boardId}/lists/${id}`, 'DELETE'),
     saveCard(draft: TaskDraft, editing: boolean) {
       const body = {
         title: draft.title,

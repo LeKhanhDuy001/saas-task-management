@@ -14,6 +14,7 @@ import {
   initialCards,
   initialLists,
   isOverdue,
+  isTerminalList,
   makeLists,
   workspaces,
 } from './task-data'
@@ -84,13 +85,22 @@ export function TaskBoard() {
 
   function addList(name: string) {
     if (!board || !editable || !workspace.canManage) return
-    const list = { id: crypto.randomUUID(), boardId: board.id, name, status: 'todo' } as const
+    const list = { id: crypto.randomUUID(), boardId: board.id, name, status: 'todo', isDefault: false } as const
     setLists((current) => [...current, list])
   }
 
   function renameList(id: string, name: string) {
     if (!editable || !workspace.canManage) return
     setLists((current) => current.map((item) => item.id === id ? { ...item, name } : item))
+  }
+
+  function deleteList(id: string) {
+    if (!editable || !workspace.canManage) return
+    const list = boardLists.find((item) => item.id === id)
+    if (!list || list.isDefault || isTerminalList(list.name) ||
+        cards.some((card) => card.listId === id)) return
+    setLists((current) => current.filter((item) => item.id !== id))
+    setFilters((current) => current.listId === id ? { ...current, listId: '' } : current)
   }
 
   function moveList(id: string, direction: -1 | 1) {
@@ -257,12 +267,16 @@ export function TaskBoard() {
         <TaskDialog title="Quản lý dự án" onClose={closeDialog}>
           <ProjectSettings
             board={board}
-            lists={boardLists}
+            lists={boardLists.map((list) => {
+              const cardCount = cards.filter((card) => card.listId === list.id).length
+              return { ...list, cardCount, canDelete: !list.isDefault && !isTerminalList(list.name) && cardCount === 0 }
+            })}
             canManage={workspace.canManage}
             onAddBoard={addBoard}
             onUpdateBoard={updateBoard}
             onAddList={addList}
             onRenameList={renameList}
+            onDeleteList={deleteList}
             onMoveList={moveList}
           />
         </TaskDialog>

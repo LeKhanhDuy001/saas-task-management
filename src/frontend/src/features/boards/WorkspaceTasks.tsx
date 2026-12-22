@@ -31,6 +31,7 @@ export function WorkspaceTasks({ workspace, members, userId }: Props) {
   const [contents, setContents] = useState<{
     boardId: string
     lists: TaskList[]
+    archivedLists: TaskList[]
     cards: TaskCard[]
   }>()
   const [revision, refresh] = useState(0)
@@ -52,6 +53,12 @@ export function WorkspaceTasks({ workspace, members, userId }: Props) {
   const editable = Boolean(board && !board.archived && !busy && !loading && !pendingMove)
   const opened = dialog && typeof dialog === 'object' ? cards.find((card) => card.id === dialog.id) ?? dialog : undefined
   const readOnly = Boolean(board?.archived || opened?.completed)
+  // Do not use the visual status color: custom columns may also have status 'todo'.
+  const firstListId = lists.find((list) => list.status !== 'done')?.id
+  const deleteReason = !opened ? ''
+    : opened.listId !== firstListId ? 'Chỉ được xóa công việc ở trạng thái đầu tiên.'
+      : opened.memberIds?.length || opened.assignee ? 'Không thể xóa công việc đã có người phụ trách.'
+        : ''
 
   useEffect(() => {
     const controller = new AbortController()
@@ -109,7 +116,7 @@ export function WorkspaceTasks({ workspace, members, userId }: Props) {
       ? !card.memberIds?.length : card.memberIds?.includes(filters.assignee))),
   )
   const open = (id: string) => setDialog(cards.find((card) => card.id === id) ?? null)
-  const feedback = error && <p role="alert" className="task-empty">{error}</p>
+  const feedback = error && <p role="alert" className="task-alert">{error}</p>
 
   return (
     <section className="task-board workspace-tasks" aria-label="Công việc"
@@ -142,7 +149,7 @@ export function WorkspaceTasks({ workspace, members, userId }: Props) {
       />
       {board?.archived && <p className="task-archive-notice">Dự án đã lưu trữ. Chỉ xem.</p>}
       {!dialog && !pendingMove && feedback}
-      {error && !dialog && !pendingMove && <button onClick={() => refresh((n) => n + 1)}>Thử lại</button>}
+      {error && !dialog && !pendingMove && <button type="button" className="task-button" onClick={() => refresh((n) => n + 1)}>Thử lại</button>}
       {loading ? <p role="status">Đang tải công việc…</p> : !lists.length ? (
         <p className="task-empty">{board ? 'Dự án chưa có cột.' : 'Workspace chưa có dự án.'}</p>
       ) : view === 'board' ? (
@@ -219,7 +226,7 @@ export function WorkspaceTasks({ workspace, members, userId }: Props) {
           {feedback}
           <fieldset disabled={busy || loading}>
             <ProjectSettings
-              board={board} lists={lists} canManage={canManage}
+              board={board} lists={lists} archivedLists={data?.archivedLists ?? []} canManage={canManage}
               onAddBoard={(name) => void change(async () => selectBoard((await api.addBoard(name)).id))}
               onUpdateBoard={(item) => void change(() => api.updateBoard(item))}
               onDeleteBoard={(item, reason, confirmation) => void change(async () => {
@@ -234,6 +241,12 @@ export function WorkspaceTasks({ workspace, members, userId }: Props) {
                 api.updateList(board.id, id, { name }))}
               onArchiveList={(id) => board && void change(() =>
                 api.updateList(board.id, id, { isArchived: true }))}
+              onRestoreList={(id) => board && void change(() =>
+                api.updateList(board.id, id, { isArchived: false }))}
+              onDeleteList={(id) => board && void change(async () => {
+                await api.deleteList(board.id, id)
+                setFilters((current) => current.listId === id ? { ...current, listId: '' } : current)
+              })}
               onMoveList={(id, direction) => board && void change(() =>
                 api.updateList(board.id, id, { direction }))}
             />
@@ -262,13 +275,19 @@ export function WorkspaceTasks({ workspace, members, userId }: Props) {
                 onSave={(draft) => void change(() => api.saveCard(draft, Boolean(opened)))}
               />
               {opened && (
-                <div className="task-form-actions">
-                  <button className="task-button" onClick={() => void change(() =>
-                    api.archiveCard(opened.id))}>Lưu trữ công việc</button>
-                  {canManage && <button className="task-button task-button-danger" onClick={() => {
-                    if (window.confirm('Xóa công việc này?')) void change(() => api.deleteCard(opened.id))
-                  }}>Xóa công việc</button>}
-                </div>
+                <>
+                  <div className="task-form-actions">
+                    <button className="task-button" onClick={() => void change(() =>
+                      api.archiveCard(opened.id))}>Lưu trữ công việc</button>
+                    {canManage && <button className="task-button task-button-danger"
+                      disabled={!editable || Boolean(deleteReason)}
+                      onClick={() => {
+                        if (!editable || deleteReason) return
+                        if (window.confirm('Xóa vĩnh viễn công việc này?')) void change(() => api.deleteCard(opened.id))
+                      }}>Xóa công việc</button>}
+                  </div>
+                  {canManage && deleteReason && <p className="task-alert">{deleteReason}</p>}
+                </>
               )}
             </fieldset>
           )}

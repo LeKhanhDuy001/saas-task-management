@@ -1,5 +1,5 @@
 import { lockTaskBoard } from '../task-access/task-board-lock.js';
-import { BadRequestException, Body, ConflictException, Controller, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { taskFlag, taskPosition, taskText } from '../task-access/task-input.js';
 import { isTerminalList } from '../task-access/task-workflow.js';
@@ -23,8 +23,17 @@ export class ListsController {
   @Get()
   async list(@Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('boardId', ParseUUIDPipe) boardId: string) {
     await this.requireBoard(boardId, workspaceId);
-    const columns = await this.prisma.list.findMany({ where: { boardId, board: { workspaceId } }, orderBy: [{ position: 'asc' }, { id: 'asc' }] });
-    return columns.sort((a, b) => Number(isTerminalList(a.name)) - Number(isTerminalList(b.name)));
+    const columns = await this.prisma.list.findMany({
+      where: { boardId, board: { workspaceId } },
+      orderBy: [{ position: 'asc' }, { id: 'asc' }],
+      include: { _count: { select: { cards: true } } },
+    });
+    return columns.sort((a, b) => Number(isTerminalList(a.name)) - Number(isTerminalList(b.name)))
+      .map(({ _count, ...column }) => ({
+        ...column,
+        cardCount: _count.cards,
+        canDelete: !column.isDefault && !isTerminalList(column.name) && _count.cards === 0,
+      }));
   }
 
   @WorkspaceRoles('OWNER', 'ADMIN')
@@ -52,6 +61,9 @@ export class ListsController {
       if (!current) throw new NotFoundException();
       if (isTerminalList(current.name)) {
         throw new ConflictException('Không thể sửa hoặc lưu trữ cột Hoàn thành');
+      }
+      if (current.isDefault && body?.isArchived === true) {
+        throw new ConflictException('Không thể lưu trữ cột mặc định');
       }
       if (typeof body?.name === 'string' && isTerminalList(body.name)) {
         throw new ConflictException('Hãy tạo cột Hoàn thành riêng, không đổi tên cột đang dùng');
@@ -86,6 +98,27 @@ export class ListsController {
       });
       if (!list) throw new NotFoundException();
       return list;
+    });
+  }
+
+  @WorkspaceRoles('OWNER', 'ADMIN')
+  @Delete(':listId')
+  @HttpCode(204)
+  async remove(@Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('boardId', ParseUUIDPipe) boardId: string, @Param('listId', ParseUUIDPipe) id: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      // The same lock is used by card creation, movement and other list writes.
+      await lockTaskBoard(tx, workspaceId, { boardId });
+      const current = await tx.list.findFirst({ where: { id, boardId } });
+      if (!current) throw new NotFoundException();
+      if (current.isDefault || isTerminalList(current.name)) {
+        throw new ConflictException('Không thể xóa cột mặc định hoặc cột Hoàn thành');
+      }
+      const result = await tx.list.deleteMany({
+        where: { id, boardId, isDefault: false, cards: { none: {} } },
+      });
+      if (result.count !== 1) {
+        throw new ConflictException('Cột vẫn còn công việc, không thể xóa');
+      }
     });
   }
 }

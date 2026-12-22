@@ -482,6 +482,23 @@
   color: var(--task-muted);
 }
 
+.task-alert {
+  margin-block: 14px;
+  padding: 14px 17px;
+  border: 1px solid #f4b5ba;
+  border-inline-start: 4px solid #b4232c;
+  border-radius: 9px;
+  background: #fff1f2;
+  color: #991b1b;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.task-alert .task-button {
+  margin-inline-start: 8px;
+  color: #991b1b;
+}
+
 .task-table-wrap {
   overflow-x: auto;
 }
@@ -648,6 +665,34 @@
 
 .task-settings-archive {
   justify-self: start;
+}
+
+.task-column-settings-row {
+  display: grid;
+  gap: 7px;
+  padding: 10px 0;
+  border-block-end: 1px solid var(--task-line);
+}
+
+.task-column-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.task-column-settings-hint {
+  margin-inline-end: auto;
+  color: var(--task-muted);
+  font-size: 12px;
+  flex: 1 1 180px;
+}
+
+.task-column-settings-actions .task-button {
+  min-height: 34px;
+  padding: 5px 10px;
+  font-size: 13px;
 }
 
 .task-dialog h3 {

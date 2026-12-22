@@ -1,5 +1,6 @@
 import { isUUID } from 'class-validator';
 import { lockTaskBoard } from '../task-access/task-board-lock.js';
+import { assertUniqueCardTitle } from '../task-access/task-names.js';
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { optionalText, taskFlag, taskPage, taskPosition, taskText } from '../task-access/task-input.js';
@@ -68,11 +69,13 @@ export class CardsController {
         throw new ConflictException('Công việc mới phải thuộc trạng thái đầu tiên');
       }
       const dueDate = validateDueDate(body?.dueDate);
+      const title = taskText(body?.title, 'title');
+      await assertUniqueCardTitle(tx, boardId, title);
       const assigneeIds = await creationAssignees(tx, workspaceId, actor.id, body?.assigneeIds);
       const last = await tx.card.aggregate({ where: { listId }, _max: { position: true } });
       return tx.card.create({
         data: {
-          listId, createdBy: actor.id, position: (last._max.position?.toNumber() ?? 0) + 1, title: taskText(body?.title, 'title'),
+          listId, createdBy: actor.id, position: (last._max.position?.toNumber() ?? 0) + 1, title,
           description: optionalText(body?.description, 'description'),
           dueDate,
           members: { create: assigneeIds.map((userId) => ({ userId })) },
@@ -86,6 +89,10 @@ export class CardsController {
     return this.prisma.$transaction(async (tx) => {
       const boardId = await lockTaskBoard(tx, workspaceId, { cardId: id });
       const current = await tx.card.findUniqueOrThrow({ where: { id } });
+      const title = body?.title === undefined ? undefined : taskText(body.title, 'title');
+      if (title !== undefined && title !== current.title) {
+        await assertUniqueCardTitle(tx, boardId, title, id);
+      }
       const description = optionalText(body?.description, 'description');
       const listId = body?.listId;
       let completedAt: Date | undefined;
@@ -109,7 +116,7 @@ export class CardsController {
         where: { id, list: { board: { workspaceId } } },
         data: {
           listId,
-          title: body?.title === undefined ? undefined : taskText(body.title, 'title'),
+          title,
           description,
           dueDate: validateDueDate(body?.dueDate, current.dueDate),
           completedAt,
@@ -174,12 +181,39 @@ export class CardsController {
   @HttpCode(204)
   async remove(@Param('workspaceId', ParseUUIDPipe) workspaceId: string, @Param('cardId', ParseUUIDPipe) id: string) {
     return this.prisma.$transaction(async (tx) => {
-      await lockTaskBoard(tx, workspaceId, { cardId: id });
-      const result = await tx.card.deleteMany({ where: { id, list: { board: { workspaceId } }, attachments: { none: {} } } });
-      if (result.count) return;
-      const card = await tx.card.findFirst({ where: { id, list: { board: { workspaceId } } }, select: { id: true } });
-      if (card) throw new ConflictException('Remove attachments before deleting the card');
-      throw new NotFoundException();
+      const boardId = await lockTaskBoard(tx, workspaceId, { cardId: id });
+      // Use the same first active, non-terminal column as card creation.
+      // The board lock serializes deletion with assignment, moves and column changes.
+      const columns = await tx.list.findMany({
+        where: { boardId, isArchived: false },
+        orderBy: [{ position: 'asc' }, { id: 'asc' }],
+        select: { id: true, name: true },
+      });
+      const first = columns.find((column) => !isTerminalList(column.name));
+      const card = await tx.card.findFirst({
+        where: { id, list: { boardId } },
+        select: { listId: true, _count: { select: { members: true, attachments: true } } },
+      });
+      if (!card) throw new NotFoundException();
+      if (!first || card.listId !== first.id) {
+        throw new ConflictException('Chỉ được xóa công việc ở trạng thái đầu tiên');
+      }
+      if (card._count.members > 0) {
+        throw new ConflictException('Không thể xóa công việc đã có người phụ trách');
+      }
+      if (card._count.attachments > 0) {
+        throw new ConflictException('Remove attachments before deleting the card');
+      }
+      const result = await tx.card.deleteMany({
+        where: {
+          id, listId: first.id, completedAt: null,
+          list: { boardId, isArchived: false, board: { workspaceId } },
+          members: { none: {} }, attachments: { none: {} },
+        },
+      });
+      if (result.count !== 1) {
+        throw new ConflictException('Công việc đã thay đổi, hãy tải lại và thử lại');
+      }
     });
   }
 }
